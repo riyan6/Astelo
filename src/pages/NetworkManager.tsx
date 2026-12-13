@@ -2,7 +2,6 @@ import { useState, type FormEvent } from "react"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
 import { LineRules } from "@/components/line-rules"
-import { LocalExit } from "@/components/local-exit"
 import { AgentMenu } from "@/components/install-agent"
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
@@ -20,6 +19,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
   useNetwork,
+  localAddressHint,
+  localAgentHint,
   proxyProtocol,
   proxyProtocolLabel,
   proxyProtocols,
@@ -369,6 +370,8 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           <TableBody>
             {filtered.map((item) => {
               const line = "agent" in item ? item : undefined
+              const owner = "port" in item && item.localLineId && item.protocol === "TCP"
+                ? lines.find((l) => l.id === item.localLineId) : undefined
               const refs = line ? rules.filter((rule) => rule.lineId === line.id) : []
               const state = line && lineStates.find((s) => s.lineId === item.id)
               const statusLabel = state?.retirementPending ? "待下线"
@@ -387,8 +390,12 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   )}
                   <TableCell className={`max-w-48 truncate font-medium ${line ? "" : "pl-4"}`} title={item.name}>
                     {item.name}
-                    {"port" in item && item.localLineId && (
-                      <LocalExit key={JSON.stringify([item.localLineId, item.host, item.port])} exit={item} />
+                    {"port" in item && owner && (
+                      <span className="block truncate text-xs text-muted-foreground"
+                        title={item.localReady ? localAddressHint : localAgentHint}>
+                        {item.localReady ? "本机" : lineStates.some((s) => s.lineId === owner.id && s.agentBound)
+                          ? "需升级 Agent 并上线" : "请先安装 Agent"} · {owner.name}
+                      </span>
                     )}
                   </TableCell>
                   {line && (
@@ -513,6 +520,10 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   spellCheck={false}
                   onChange={(event) => setField("host", event.target.value)}
                 />
+                {"port" in draft && draft.protocol === "TCP" &&
+                  lines.some((line) => line.host.toLowerCase() === draft.host.trim().toLowerCase()) && (
+                    <p className="text-xs leading-5 text-muted-foreground">{localAddressHint}</p>
+                  )}
               </div>
               {"agent" in draft && (
                 <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3">

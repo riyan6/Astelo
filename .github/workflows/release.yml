@@ -75,6 +75,31 @@ jobs:
           chmod 600 agent.token
           jq --arg k "$key" '.publicKey=$k | .tokenFile="agent.token"' deploy/examples/agent.json > agent.json
           ./astelo-agent --config agent.json check-config
+      - name: Verify direct same-host TCP forwarding in a network namespace
+        run: |
+          set -euo pipefail
+          dir=$(mktemp -d)
+          chmod 755 "$dir"
+          go test -c -o "$dir/agent.test" ./internal/agent
+          # Only loopback exists in this ephemeral namespace. No host address or route changes.
+          sudo unshare --net -- bash -eu -c '
+            ip link set lo up
+            test "$(ip -o link show | wc -l)" = 1
+            test -z "$(ip route show default)"
+            ip addr add 11.22.33.44/32 dev lo
+            export ASTELO_TEST_PUBLIC_IP=11.22.33.44 ASTELO_TEST_CONTROL_IP=11.22.33.45
+            cd /tmp
+            exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs "$1" -test.run "^TestPublicInterfaceRoute$" -test.v -test.count=1 -test.timeout 40s
+          ' bash "$dir/agent.test" | tee "$dir/result"
+          grep -Fq -- '--- PASS: TestPublicInterfaceRoute ' "$dir/result"
+      - name: Build the exact beta.9 Agent for in-place upgrade tests
+        run: |
+          dir="$RUNNER_TEMP/beta9"
+          mkdir "$dir"
+          git archive 5223e4aa3395c59e076236093426d2bce8e792b3 | tar xf - -C "$dir"
+          cd "$dir"
+          CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-agent ./cmd/agent
+          CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-server ./cmd/server
       - name: Exercise the copied Agent commands on Alpine OpenRC
         run: bash scripts/test-openrc.sh
       - name: Test installation and management upgrade on systemd

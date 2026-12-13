@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react"
 import { CheckIcon, SearchIcon } from "lucide-react"
 import { toast } from "sonner"
 import { latency, latencyText, useSampleTime } from "@/lib/latency"
-import { eligible, endpoint, ingress, localPortConflict, newId, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule, type Line } from "@/lib/network"
+import { eligible, endpoint, ingress, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule, type Line } from "@/lib/network"
 import { LineStatus } from "./line-status"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
@@ -125,7 +125,7 @@ function LineDestinations({ line, rule }: { line: Line; rule: ForwardRule }) {
           )
         })}
       </div>
-      {pending && <p className="pt-3 text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
+      {pending && <p className="pt-3 text-xs text-muted-foreground">{localAgentHint}</p>}
       {!shown.length && (!pending || term) && (
         <p className="py-3 text-center text-xs text-muted-foreground">
           {!protocol ? "请先编辑本线路，补录线路类型。" : term ? "没有匹配的落地" : "本组暂无同协议 TCP 落地，请核对落地的线路类型。"}
@@ -173,7 +173,7 @@ function FirstRule({ line }: { line: Line }) {
         <option value="">{nodes.length ? "请选择 " + protocol + " 落地" : protocol ? "暂无同协议 TCP 落地" : "请先编辑线路，补录线路类型"}</option>
         {nodes.map((x) => <option key={x.id} value={x.id}>{x.name} · {endpoint(x.host, x.port)} · {x.compatGroup}</option>)}
       </select>
-      {pending && <p className="text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
+      {pending && <p className="text-xs text-muted-foreground">{localAgentHint}</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
       <Button type="submit" disabled={busy || !exit || portTaken || !!storageError}>保存并启用</Button>
     </form>

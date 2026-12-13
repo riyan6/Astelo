@@ -10,7 +10,7 @@ IMAGE
 )
   for port in 10001 981; do
     docker run --rm --init --network none --cap-add SYS_PTRACE \
-      -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" \
+      -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" \
       -v "$PWD/internal/server/alpine-bootstrap.sh:/bootstrap:ro" "$image" bash /test guest "$port"
   done
   exit 0
@@ -133,6 +133,23 @@ check() {
   grep -q 'initial sync ready$' /run/astelo-agent/current.log
 }
 check
+# Run the published predecessor on this binding, then upgrade it without replacing identity.
+if [[ -f /.dockerenv || -f /beta9-agent ]]; then
+  test -f /beta9-agent
+  rc-service astelo-agent stop
+  install -m 0755 /beta9-agent /opt/astelo/astelo-agent
+  test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.9
+  rc-service astelo-agent start
+  for i in {1..30}; do
+    if ss -H -ltn "sport = :$port" | grep -q . && grep -q 'initial sync ready$' /run/astelo-agent/current.log; then break; fi
+    sleep 1
+  done
+  check
+  bash /release/upgrade-agent.sh
+  test "$(/opt/astelo/astelo-agent --version)" = "$(cat VERSION)"
+  check
+  echo "Verified beta.9 OpenRC Agent upgrade on port $port"
+fi
 old=$(< /run/astelo-agent/agent.pid)
 bash /release/upgrade-agent.sh
 [[ $(< /run/astelo-agent/agent.pid) == "$old" ]]

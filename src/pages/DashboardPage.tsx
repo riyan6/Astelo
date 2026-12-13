@@ -13,7 +13,7 @@ import {
   ArrowUpRightIcon,
 } from "lucide-react"
 import { Link } from "react-router-dom"
-import { eligible, endpoint, ingress, proxyProtocolLabel, useNetwork } from "@/lib/network"
+import { agentError, eligible, endpoint, ingress, localAgentHint, proxyProtocolLabel, useNetwork } from "@/lib/network"
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
@@ -189,7 +189,9 @@ export function DashboardPage() {
           : node
         const dormant =
           !!storageError || line.agent !== "在线" || state?.runtime !== "ready" || !applied
-        const status = !applied
+        const failure = state?.sync === "failed" && state.errorCode?.startsWith("LOCAL_")
+          ? agentError(state.errorCode) : ""
+        const status = failure && applied ? "失败 · 上次确认" : !applied
           ? state?.sync === "failed"
             ? "应用失败"
             : "待确认"
@@ -206,6 +208,7 @@ export function DashboardPage() {
             pending: !applied,
             dormant,
             status,
+            failure,
           },
         ]
       })
@@ -487,13 +490,14 @@ export function DashboardPage() {
                       <button
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
-                        title={`${protocol || "请先补齐入口线路类型"} · ${line.region} · ${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
+                        title={rule.failure || `${protocol || "请先补齐入口线路类型"} · ${line.region} · ${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
                         aria-label={[
                           line.region,
                           protocol || "线路类型待补齐",
                           line.name,
                           rule.address,
                           rule.status,
+                          rule.failure,
                           rule.exit.name,
                           showLatency && labels[id].description,
                         ]
@@ -571,7 +575,7 @@ export function DashboardPage() {
                         {!collapsed.includes(region) && (
                           <button
                             className="topology-node topology-exit disabled:opacity-40"
-                            title={`${name} · ${proxyProtocolLabel(exits[id].ipType) || "请先补齐落地线路类型"} · ${endpoint(host, port)}`}
+                            title={exits[id].localLineId && !exits[id].localReady ? localAgentHint : `${name} · ${proxyProtocolLabel(exits[id].ipType) || "请先补齐落地线路类型"} · ${endpoint(host, port)}`}
                             aria-pressed={destination === id}
                             disabled={
                               busy ||
@@ -601,7 +605,7 @@ export function DashboardPage() {
                             <NodeFlag region={region} className="size-4 shrink-0" />
                             <span className="truncate">{name}</span>
                             <small className="truncate">
-                              {exits[id].localLineId ? (exits[id].localReady ? "本机" : "待本机授权") : provider}
+                              {exits[id].localLineId ? (exits[id].localReady ? "本机" : "等待 Agent") : provider}
                             </small>
                           </button>
                         )}

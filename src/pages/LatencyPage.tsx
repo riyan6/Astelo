@@ -260,7 +260,7 @@ export default function LatencyPage() {
                             ) : exit.localLineId && exit.localLineId !== line.id ? (
                               <span className="text-muted-foreground" title="仅所属入口测量本机落地">—</span>
                             ) : exit.localLineId && !exit.localReady ? (
-                              <span className="text-muted-foreground">待本机授权</span>
+                              <span className="text-muted-foreground">等待 Agent</span>
                             ) : (
                               <button
                                 aria-label={line.name + " 到 " + exit.name + " " + label}

@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { eligible, endpoint, ingress, localPortConflict, newId, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule } from "@/lib/network"
+import { eligible, endpoint, ingress, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -150,7 +150,7 @@ export function ForwardsPage() {
   async function changeRule(rule: ForwardRule) {
     const exit = exits.find((item) => item.id === rule.exitId)
     if (!rule.enabled && exit && pendingLocal(lines.find((l) => l.id === rule.lineId), exit, rule.compatGroup)) {
-      toast.error("待本机授权，请在落地管理复制授权命令")
+      toast.error(localAgentHint)
       return
     }
     if (!rule.enabled && (!exit || !eligible(rule, exit, lines.find((l) => l.id === rule.lineId)))) {
@@ -500,7 +500,7 @@ export function ForwardsPage() {
                 className="break-words text-xs leading-5 text-muted-foreground"
               >
                 {keepLegacy && "可保留原配置修改备注。"}
-                {pending ? "本机落地待授权，请在落地管理复制授权命令。" : hint}
+                {pending ? localAgentHint : hint}
                 {(pending || (protocol && !groups.length)) && (
                   <Link to="/exits" className="ml-1 underline underline-offset-2">
                     查看落地管理

@@ -149,7 +149,6 @@ or_undo() {
     or_stop || die '无法停止服务，请人工核对'
     if [[ $or_enabled == no ]]; then or_disable || die '未能恢复开机设置'; fi
   fi
-  rollback_local
   if [[ $or_removed == yes ]]; then
     rm -f -- "$or_program" "$or_launch" "$or_service"
     echo '已恢复卸载状态，配置和凭据保留。' >&2
@@ -193,13 +192,14 @@ openrc_maintain() (
     if [[ -s $or_run/agent.pid ]] && or_running "$(<"$or_run/agent.pid")"; then
       or_active=yes
       or_pid=$(<"$or_run/agent.pid")
-    elif ! or_inactive || [[ $or_action == upgrade || $or_action == authorize-local ]]; then
+    elif ! or_inactive || [[ $or_action == upgrade ]]; then
       die 'Agent 状态异常，请检查 rc-service astelo-agent status'
     fi
     if [[ $or_action == upgrade ]]; then or_listeners "$or_pid" || die '当前监听未就绪'; fi
     or_old=$(su-exec astelo-agent:astelo-agent "$or_program" --version)
     case "$or_old" in
       "$tag") if [[ $or_action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi ;;
+      v0.1.0-beta.9) ;;
       *) die "非受支持的 OpenRC 版本：$or_old" ;;
     esac
     or_bin_stamp=$(sha256sum "$or_program")
@@ -212,8 +212,6 @@ openrc_maintain() (
     or_args=()
     if [[ -n $or_ca ]]; then or_args=(--cacert "$or_ca"); fi
     [[ $(curl -q -sS --proto '=https' "${or_args[@]}" --max-time 8 -o /dev/null -w '%{http_code}' "$or_origin/readyz") == 200 ]] || die '管理端未就绪，未重启'
-    prepare_local "$or_dir/astelo-agent"
-    trap 'finish_local' EXIT
   fi
   [[ $(sha256sum "$config" "$token") == "$or_stamp" ]] || die '本机配置已变化，未重启'
   or_guard
@@ -245,7 +243,6 @@ openrc_maintain() (
     echo '已卸载 OpenRC Agent，保留原机配置、绑定及状态。'
     exit 0
   fi
-  apply_local
   install -m 0755 "$or_dir/astelo-agent" "$or_backup/new"
   mv -T "$or_backup/new" "$or_program"
   if [[ $or_removed == yes ]]; then
@@ -256,7 +253,6 @@ openrc_maintain() (
   or_ready || die '新进程未就绪'
   if [[ $or_removed == yes ]]; then unlink "$or_marker"; fi
   trap - EXIT HUP INT TERM
-  finish_local
   rm -rf -- "$or_backup"
   echo "入口 $tag 已启动，确认本次同步和监听。"
 )

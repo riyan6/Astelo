@@ -91,7 +91,7 @@ export function latencyText(v: Reading | number | null | undefined) {
   if (!v) return "—"
   const labels: Record<string, string> = {
     timeout: "超时",
-    blocked: "未授权",
+    blocked: "测量受限",
     refused: "拒绝连接",
     dns_error: "解析失败",
     unreachable: "不可达",

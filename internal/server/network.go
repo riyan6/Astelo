@@ -83,7 +83,7 @@ func (t tx) network() M {
 		t.scan(`select x.endpoint_rev,coalesce(l.uid,''),coalesce(l.id,'') from exits x left join lines l on l.uid=x.local_line_uid where x.id=?`, []any{x.ID}, &rev, &uid, &line)
 		var ready *bool
 		if uid != "" {
-			ok := serviceAllowed(uid, t.grants(uid), protocol.Target{LocalLine: uid, Host: x.Host, Port: x.Port})
+			ok := serviceAllowed(uid, t.support(uid), protocol.Target{LocalLine: uid, Host: x.Host, Port: x.Port})
 			ready = &ok
 		}
 		exits = append(exits, struct {

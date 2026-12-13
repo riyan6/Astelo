@@ -13,8 +13,12 @@ import (
 )
 
 func (a *Agent) allowedLocal(t protocol.Target) bool {
+	return a.localEndpoint(t) && slices.Contains(a.LocalServices, protocol.LocalService{Host: t.Host, Port: t.Port})
+}
+
+func (a *Agent) localEndpoint(t protocol.Target) bool {
 	svc := protocol.LocalService{Host: t.Host, Port: t.Port}
-	if t.LocalLine == "" || t.LocalLine != a.Line || !svc.Valid() || !slices.Contains(a.LocalServices, svc) || t.Host == a.control {
+	if t.LocalLine == "" || t.LocalLine != a.Line || !svc.Valid() || t.Host == a.control {
 		return false
 	}
 	for _, p := range a.Ports {

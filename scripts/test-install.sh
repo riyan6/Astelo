@@ -86,7 +86,7 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7","8"):
+    if case not in ("4","5","6","7","8","9"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
@@ -105,21 +105,15 @@ elif phase == "maintenance":
     marker=hashlib.sha256((config["lineUid"]+"\n"+config["bindingId"]+"\n").encode()).hexdigest()
     sha=hashlib.sha256(pathlib.Path("release/upgrade-agent.sh").read_bytes()).hexdigest()
     tag=(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()
-    write("exits", {"ipType":"VLESS","id":"localTest","host":"low.example","region":"日本","name":"local",
-                    "port":19901,"protocol":"TCP","compatGroup":"test"})
-    for action in ("redeploy","uninstall","authorize-local"):
+    for action in ("redeploy","uninstall"):
         h = {**headers, "If-Match": '"%s"' % network()["revision"]}
         opts={"action":action}
-        extra=""
-        if action == "authorize-local":
-            opts.update(host="low.example",port=19901)
-            extra=" 'low.example' 19901"
         conn.request("POST", "/api/v1/lines/L2/enrollment", json.dumps(opts), h)
         res = conn.getresponse()
         assert res.status == 200, res.status
         command = json.load(res)["command"]
         expected = r"""(set -eu; umask 077; BOOT tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/upgrade-agent.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && bash "$tmp" ACTION MARKER)"""
-        assert command == expected.replace("BOOT",bootstrap).replace("TAG",tag).replace("SHA",sha).replace("ACTION",action).replace("MARKER",marker+extra)
+        assert command == expected.replace("BOOT",bootstrap).replace("TAG",tag).replace("SHA",sha).replace("ACTION",action).replace("MARKER",marker)
         pathlib.Path("/root/ci-"+action+".sh").write_text(command+"\n")
 elif phase == "low":
     write("lines", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"low.example",
@@ -143,7 +137,7 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7","8"):
+    if case in ("4","5","6","7","8","9"):
         assert any(r["id"] == "Existing" and r["port"] == 10003 for r in state["rules"])
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -183,14 +177,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 8 4; do
+for fixture in 1 2 3 3signer 5 6 7 8 9 4; do
   v=${fixture:0:1}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -310,6 +304,18 @@ systemctl daemon-reload
 cfg=/etc/astelo-agent/config.json
 jq '.caFile="/opt/astelo/local.crt"' "$cfg" > /root/agent-config.json
 install -g astelo-agent -m 0640 /root/agent-config.json "$cfg"
+# Exercise an actual beta.9 binary on the existing binding before maintaining it.
+install -m 0755 "$2/beta9/astelo-agent" /opt/astelo/astelo-agent
+sha256sum "$cfg" /etc/astelo-agent/agent.token > /root/ci-v9.sha256
+systemctl start astelo-agent
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.9
+bash upgrade-agent.sh
+sha256sum -c /root/ci-v9.sha256
+test "$(/opt/astelo/astelo-agent --version)" = "$(cat release/astelo-*-linux-amd64/VERSION)"
+systemctl reset-failed astelo-agent
+echo 'Verified beta.9 systemd Agent upgrade with unchanged identity'
 # Generate both panel commands on the bound line. Neither copy may stop the service.
 systemctl start astelo-agent
 check_agent 0000000000000400
@@ -319,11 +325,6 @@ test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 if bash upgrade-agent.sh uninstall "$(printf '%064d' 0)"; then exit 1; fi
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256
-# The synthetic fixture has its controller on this host; no local approval may be granted.
-if bash /root/ci-authorize-local.sh > /root/ci-denied.log 2>&1; then exit 1; fi
-grep -q '管理机和入口机须独立部署' /root/ci-denied.log
-test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
-sha256sum -c /root/ci-token.sha256
 bash /root/ci-uninstall.sh
 test ! -e /opt/astelo/astelo-agent
 test ! -e /etc/systemd/system/astelo-agent.service

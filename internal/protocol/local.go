@@ -38,7 +38,7 @@ func PublicHost(host string) bool {
 	return strings.Contains(host, ".")
 }
 
-// 本机服务只能是当前入口在本地逐项授权的精确地址端口，没有网段、端口范围或任意主机。
+// 保留 beta.9 本机配置的精确地址和端口格式。新路径不创建本地配置项。
 type LocalService struct {
 	Host string `json:"host"`
 	Port int    `json:"port"`

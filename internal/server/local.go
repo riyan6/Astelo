@@ -4,6 +4,7 @@ import (
 	"astral/internal/protocol"
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 )
@@ -18,7 +19,7 @@ func (t tx) scopeTarget(a *protocol.Target, u *url.URL) {
 	}
 	// 不把仍有规则引用的公网目标或旧版未签记录静默变为本地服务。
 	if t.scan("select 1 from rules where exit_id=?", []any{a.ID}, new(int)) {
-		fail(422, "TARGET_DENIED", "请先单独新增本机落地，完成授权后再切换")
+		fail(422, "TARGET_DENIED", "请另建本机落地后再切换，不能直接更改已有转发的本机端点")
 	}
 	control, _ := strconv.Atoi(u.Port())
 	svc := protocol.LocalService{Host: a.Host, Port: a.Port}
@@ -31,18 +32,30 @@ func (t tx) scopeTarget(a *protocol.Target, u *url.URL) {
 	t.reserved(func(_ string, h string, r protocol.Route) bool { return h == a.Host && r.Listen == a.Port })
 }
 
-func (t tx) grants(uid string) []protocol.LocalService {
-	var data string
-	if !t.scan("select local_services from agents where line_uid=?", []any{uid}, &data) {
-		return nil
-	}
-	var services []protocol.LocalService
-	check(json.Unmarshal([]byte(data), &services))
-	return services
+// 沿用版本上报，不向旧控制端发送其严格解码器不认识的新字段。
+var directRelease = regexp.MustCompile(`^v0\.1\.0(-beta\.[1-9][0-9]+)?$`)
+
+type localSupport struct {
+	direct bool
+	legacy []protocol.LocalService
 }
 
-func serviceAllowed(uid string, services []protocol.LocalService, target protocol.Target) bool {
-	return target.LocalLine == "" || (target.LocalLine == uid && slices.Contains(services, protocol.LocalService{Host: target.Host, Port: target.Port}))
+func (t tx) support(uid string) localSupport {
+	var data, version string
+	if !t.scan("select local_services,coalesce(version,'') from agents where line_uid=?", []any{uid}, &data, &version) {
+		return localSupport{}
+	}
+	return supportFor(version, data)
+}
+
+func supportFor(version, data string) localSupport {
+	caps := localSupport{direct: directRelease.MatchString(version)}
+	check(json.Unmarshal([]byte(data), &caps.legacy))
+	return caps
+}
+
+func serviceAllowed(uid string, support localSupport, target protocol.Target) bool {
+	return target.LocalLine == "" || (target.LocalLine == uid && (support.direct || slices.Contains(support.legacy, protocol.LocalService{Host: target.Host, Port: target.Port})))
 }
 
 func (t tx) checkLocalRule(r *Rule, old *Rule, action ruleWrite, host string) {
@@ -59,7 +72,7 @@ func (t tx) checkLocalRule(r *Rule, old *Rule, action ruleWrite, host string) {
 		fail(422, "LOCAL_LINE_MISMATCH", "本机落地仅可用于所属入口线路")
 	}
 	if action == restoreRule {
-		// 授权不随业务备份迁移。恢复后需由新绑定在原机确认才能重新启用。
+		// 业务备份不含绑定，不能在另一台入口机上自动启用本机服务。
 		off := false
 		r.Enabled = &off
 		return
@@ -67,7 +80,7 @@ func (t tx) checkLocalRule(r *Rule, old *Rule, action ruleWrite, host string) {
 	if old != nil && action == saveRule && old.Line == r.Line && old.Exit == r.Exit && old.Port == r.Port && old.Group == r.Group && (!*r.Enabled || *old.Enabled) {
 		return
 	}
-	if !serviceAllowed(uid, t.grants(uid), target) {
-		fail(409, "LOCAL_SERVICE_PENDING", "请先在落地管理复制授权命令，到该入口 VPS 确认本机服务端口")
+	if !serviceAllowed(uid, t.support(uid), target) {
+		fail(409, "LOCAL_SERVICE_PENDING", "请将所属线路 Agent 升级至 beta.10 或更高版本，等待上线后再选择本机落地")
 	}
 }

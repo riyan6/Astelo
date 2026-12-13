@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"log"
-	"net"
 	"net/netip"
 	"slices"
 	"sync"
@@ -29,7 +28,7 @@ func (a *Agent) probe(ctx context.Context, t protocol.Target, offset time.Durati
 	}
 	slices.SortFunc(ips, netip.Addr.Compare)
 	start := time.Now()
-	c, err := (&net.Dialer{}).DialContext(ctx, "tcp", protocol.Address(ips[0].String(), t.Port))
+	c, err := connect(ctx, t, ips[0])
 	us := time.Since(start).Microseconds()
 	switch {
 	case err == nil:

@@ -11,9 +11,9 @@ import (
 
 func (t tx) targets() []protocol.Target { return t.targetsFor("") }
 func (t tx) targetsFor(uid string) []protocol.Target {
-	var services []protocol.LocalService
+	var services localSupport
 	if uid != "" {
-		services = t.grants(uid)
+		services = t.support(uid)
 	}
 	out := []protocol.Target{}
 	t.each("select uid,id,endpoint_rev,host,port,signature,coalesce(local_line_uid,'') from exits where protocol='TCP' order by id", nil, func(r *sql.Rows) {
@@ -30,7 +30,7 @@ func (t tx) targetsFor(uid string) []protocol.Target {
 // CLI 和一次性安装命令使用同一个绑定事务，不允许覆盖现有绑定。
 func (t tx) issueBinding(line, uid string, rev int64) M {
 	if t.scan("select 1 from rules r join exits x on x.id=r.exit_id where r.enabled and x.local_line_uid=?", []any{uid}, new(int)) {
-		fail(409, "LOCAL_SERVICE_IN_USE", "换绑前请先停用原线路上的本机转发，确认新入口的服务授权后再启用")
+		fail(409, "LOCAL_SERVICE_IN_USE", "换绑前请先停用原线路上的本机转发，核对新入口的本机服务后再启用")
 	}
 	token := random(32)
 	id := random(18)
@@ -90,7 +90,7 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 	if a.Seq <= last {
 		fail(409, "STALE_REPORT", "上报序号过期")
 	}
-	require(protocol.ValidServices(a.LocalServices), "本机服务授权无效")
+	require(protocol.ValidServices(a.LocalServices), "旧版本机服务配置无效")
 	require(a.Binding == binding && slices.Contains([]string{"unknown", "ready", "degraded"}, a.Runtime) && len(a.Version) <= 64 && len(a.Issues) <= 256, "无效上报")
 	if a.Runtime == "ready" {
 		require(a.Applied != nil && len(a.Issues) == 0, "缺少确认版本")
@@ -137,7 +137,7 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 			require(v.Code == "", "无效进度")
 			mark(v, "applying")
 		} else {
-			require(slices.Contains([]string{"PORT_IN_USE", "LISTEN_DENIED", "TARGET_DENIED", "STATE_WRITE_FAILED", "INVALID_SNAPSHOT"}, v.Code), "错误码无效")
+			require(slices.Contains([]string{"PORT_IN_USE", "LISTEN_DENIED", "TARGET_DENIED", "LOCAL_ADDRESS_DENIED", "LOCAL_SERVICE_UNREACHABLE", "STATE_WRITE_FAILED", "INVALID_SNAPSHOT"}, v.Code), "错误码无效")
 			mark(v, "failed")
 			failed = &v.Rev
 			t.exec("update agents set failed_rev=?,error_code=? where line_uid=?", v.Rev, v.Code, uid)
@@ -147,9 +147,10 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 	reply := protocol.Reply{Time: now(), Line: uid, Binding: binding, Desired: desired, Measure: measure}
 	if failed == nil && (a.Runtime != "ready" || applied == nil || *applied != desired) {
 		reply.Snapshot, reply.Hash = t.snapshot(uid, desired)
-		// 旧版入口严格解码，不能下发它不认识或未授权的本机服务字段。
+		// 旧 Agent 只接收其原来就支持的精准回环配置；不下发无法应用的整版快照。
+		support := localSupport{direct: directRelease.MatchString(a.Version), legacy: a.LocalServices}
 		for _, r := range routesOf(reply.Snapshot) {
-			if !serviceAllowed(uid, a.LocalServices, r.Target) {
+			if !serviceAllowed(uid, support, r.Target) {
 				reply.Snapshot = nil
 				reply.Hash = ""
 				break

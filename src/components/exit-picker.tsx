@@ -5,6 +5,7 @@ import {
   eligible,
   endpoint,
   ingress,
+  localAgentHint,
   pendingLocal,
   proxyProtocolLabel,
   useNetwork,
@@ -117,7 +118,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           </div>
         </div>
         <div className="min-h-0 overflow-y-auto p-2">
-          {pending && <p className="p-2 text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
+          {pending && <p className="p-2 text-xs text-muted-foreground">{localAgentHint}</p>}
           {!matches.length && (!pending || search.trim()) && (
             <p className="text-center p-6 text-muted-foreground">
               {!protocol

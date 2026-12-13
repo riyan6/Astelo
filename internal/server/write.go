@@ -62,7 +62,7 @@ func (t tx) restore(raw []byte, preview bool) M {
 		warnings = append(warnings, "旧备份含未分类线路或落地，已有转发保持原样，新增或切换前请补齐线路类型")
 	}
 	if t.scan("select 1 from exits where local_line_uid is not null", nil, new(int)) {
-		warnings = append(warnings, "本机落地的授权不随备份恢复，相关转发将停用；请重新绑定并核对本机服务后再启用")
+		warnings = append(warnings, "本机转发恢复为停用状态，请重新绑定并核对本机服务后再启用")
 	}
 	for _, r := range b.Rules {
 		t.rule(r, nil, restoreRule)

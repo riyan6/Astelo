@@ -236,7 +236,10 @@ async function reload() {
       update({ storageError: String(e) + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
   }
 }
-// 本机服务的归属和授权取自最新心跳，不能仅凭面板中填写的 host 判定。
+export const localAgentHint = "本机落地需要 beta.10 或更高版本的 Agent 上线。"
+export const localAddressHint = "服务应监听入口网卡的公网地址或通配地址，不支持回环地址、内网地址或 NAT 映射。"
+
+// localReady 只代表 Agent 支持该路径，不代表地址已通过网卡校验或服务可达。
 export function selectable(line: Line | undefined, exit: ExitNode) {
   return exit.protocol === "TCP" && sameProtocol(line, exit) &&
     (!exit.localLineId || (line?.id === exit.localLineId && exit.localReady === true))
@@ -260,11 +263,19 @@ function exitPayload(x: ExitNode) {
   return { id, name, host, port, protocol, ipType, compatGroup, region, provider, remark, expires }
 }
 
+export function agentError(code: string) {
+  if (code === "LOCAL_ADDRESS_DENIED")
+    return "本机落地校验失败，请检查网卡公网地址、域名解析、端口冲突及管理端隔离。"
+  if (code === "LOCAL_SERVICE_UNREACHABLE")
+    return "本机服务不可达，请检查端口，并确认 TCP 服务监听入口公网地址或通配地址。"
+  return code
+}
+
 export function stateText(s?: LineState, line?: Line) {
   if (s?.retirementPending) return "待确认下线"
   if (line?.agent !== "在线") return "Agent " + (line?.agent ?? "未知")
   if (s?.runtime === "degraded") return "监听异常 " + (s.issues ?? []).join(", ")
-  if (s?.sync === "failed") return "应用失败 " + s.errorCode
+  if (s?.sync === "failed") return "应用失败 " + agentError(s.errorCode)
   if (s?.sync === "applied") return "已应用"
   return s?.sync === "applying" ? "正在应用" : "等待下发"
 }
@@ -293,7 +304,7 @@ async function follow(op: Operation, generation: number) {
           toast.success("Agent 已确认应用")
       } else if (result.state === "superseded") toast.info("已由后续配置替代")
       else
-        toast.error(result.deliveries.map((d) => d.lineId + " " + (d.errorCode || d.state)).join(" · "))
+        toast.error(result.deliveries.map((d) => d.lineId + " " + agentError(d.errorCode || d.state)).join(" · "))
       return
     } catch {
       toast.warning("暂未收到入口确认")
@@ -355,7 +366,7 @@ export function useNetwork() {
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
     switchExit: (rule: ForwardRule, x: ExitNode, rev: number) => {
       const line = n.lines.find((l) => l.id === rule.lineId)
-      if (pendingLocal(line, x, rule.compatGroup)) throw Error("待本机授权，请在落地管理复制授权命令")
+      if (pendingLocal(line, x, rule.compatGroup)) throw Error(localAgentHint)
       if (!eligible(rule, x, line))
         throw Error("请选择线路类型相同、兼容分组一致的 TCP 落地")
       return write(

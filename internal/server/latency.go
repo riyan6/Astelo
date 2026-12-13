@@ -27,7 +27,7 @@ func (t tx) samples(uid, id string, b []byte) M {
 	} else {
 		require(a.Minute <= now()/60000 && a.Minute >= now()/60000-1 && now() < start+120000, "采样过期")
 	}
-	services := t.grants(uid)
+	services := t.support(uid)
 	seen := map[string]bool{}
 	accepted := 0
 	for _, s := range a.Items {

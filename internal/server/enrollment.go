@@ -98,25 +98,19 @@ func (p enrollmentPlan) digest() string {
 }
 
 // 只生成原机维护命令。指纹用于防止粘贴到其他入口，不是换绑或登录凭据。
-func (t tx) maintenanceCommand(line, action, host string, port int) string {
-	require(action == "redeploy" || action == "uninstall" || action == "authorize-local", "请选择部署或卸载")
+func (t tx) maintenanceCommand(line, action string) string {
+	require(action == "redeploy" || action == "uninstall", "请选择部署或卸载")
 	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentUpgradeSHA256) {
 		fail(503, "INSTALLER_UNAVAILABLE", "请使用带入口维护脚本校验值的官方发行版")
 	}
-	var uid, binding, entry string
-	if !protocol.ID.MatchString(line) || !t.scan("select uid,host from lines where id=?", []any{line}, &uid, &entry) {
+	var uid, binding string
+	if !protocol.ID.MatchString(line) || !t.scan("select uid from lines where id=?", []any{line}, &uid) {
 		fail(404, "NOT_FOUND", "线路不存在")
 	}
 	if !t.scan("select binding_id from agents where line_uid=?", []any{uid}, &binding) {
 		fail(409, "NOT_BOUND", "线路未绑定，请刷新后复制首次安装命令")
 	}
 	fingerprint := protocol.Hash([]byte(uid + "\n" + binding + "\n"))
-	if action == "authorize-local" {
-		svc := protocol.LocalService{Host: host, Port: port}
-		require(svc.Valid() && host == entry && t.scan(`select 1 from exits where local_line_uid=? and host=? and port=? and protocol='TCP'`, []any{uid, host, port}, new(int)), "请先保存属于这条线路的同机落地")
-		// 只拼接经过 PublicHost 验证的规范主机与数值端口，不拼接资产名称或备注。
-		fingerprint += fmt.Sprintf(" '%s' %d", host, port)
-	}
 	return agentCommand(fmt.Sprintf(`tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/upgrade-agent.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && bash "$tmp" %s %s`, protocol.BuildVersion, protocol.AgentUpgradeSHA256, action, fingerprint))
 }
 
@@ -132,14 +126,11 @@ func (t tx) enrollment(line, match string, b []byte) M {
 	var req struct {
 		ListenPort int    `json:"listenPort"`
 		Action     string `json:"action"`
-		Host       string `json:"host"`
-		Port       int    `json:"port"`
 	}
 	decode(b, &req)
-	require(req.Action == "authorize-local" || (req.Host == "" && req.Port == 0), "仅同机授权可指定落地地址")
 	if req.Action != "" {
 		require(req.ListenPort == 0, "原机维护不能指定监听端口")
-		return M{"command": t.maintenanceCommand(line, req.Action, req.Host, req.Port)}
+		return M{"command": t.maintenanceCommand(line, req.Action)}
 	}
 	p := t.plan(line, req.ListenPort)
 	code := random(32)

@@ -11,6 +11,11 @@ import (
 )
 
 func TestSameVPSServiceScope(t *testing.T) {
+	t.Run("legacy", func(t *testing.T) { testSameVPSService(t, false) })
+	t.Run("public", func(t *testing.T) { testSameVPSService(t, true) })
+}
+
+func testSameVPSService(t *testing.T, direct bool) {
 	s := database(t)
 	uid, binding := seed(t, s)
 	write := func(want, method, path string, b M) {
@@ -52,9 +57,14 @@ func TestSameVPSServiceScope(t *testing.T) {
 			t.Fatal("pending status missing")
 		}
 		report.Seq++
-		report.LocalServices = []protocol.LocalService{svc}
+		if direct {
+			report.Version = "v0.1.0-beta.10"
+		} else {
+			report.Version = "v0.1.0-beta.9"
+			report.LocalServices = []protocol.LocalService{svc}
+		}
 		x.sync(uid, binding, encode(report), true)
-		x.sync(otherUID, second["bindingId"].(string), encode(protocol.Report{Binding: second["bindingId"].(string), Runtime: "unknown", Seq: 1, LocalServices: report.LocalServices}), true)
+		x.sync(otherUID, second["bindingId"].(string), encode(protocol.Report{Binding: second["bindingId"].(string), Runtime: "unknown", Seq: 1, Version: report.Version, LocalServices: report.LocalServices}), true)
 		if len(x.targetsFor(uid)) != 4 || len(x.targetsFor(otherUID)) != 3 || !bytes.Contains(encode(x.network()), []byte(`"localLineId":"L","localReady":true`)) {
 			t.Fatal("service catalog scope or authorization")
 		}
@@ -69,6 +79,16 @@ func TestSameVPSServiceScope(t *testing.T) {
 			t.Fatal("wrong scoped signed target")
 		}
 		backup = encode(x.backup())
+		if direct {
+			report.Seq++
+			report.Rejected = &protocol.Version{Rev: reply.Desired, Hash: reply.Hash, Code: "LOCAL_SERVICE_UNREACHABLE"}
+			x.sync(uid, binding, encode(report), true)
+			if !bytes.Contains(encode(x.network()), []byte(`"errorCode":"LOCAL_SERVICE_UNREACHABLE"`)) {
+				t.Fatal("preflight failure not visible")
+			}
+			report.Rejected = nil
+		}
+		report.Version = "v0.1.0-beta.9"
 		report.LocalServices = nil
 		report.Seq++
 		legacy := x.sync(uid, binding, encode(report), true)
@@ -118,7 +138,7 @@ func TestLegacyLocalAddressDoesNotAcquireScope(t *testing.T) {
 	defer s.DB.Close()
 	verify(t, s, "", func(x tx) {
 		targets := x.targetsFor("l")
-		if len(targets) != 1 || targets[0].LocalLine != "" || targets[0].Signature != "legacy-signature" || len(x.grants("l")) != 0 {
+		if len(targets) != 1 || targets[0].LocalLine != "" || targets[0].Signature != "legacy-signature" || len(x.support("l").legacy) != 0 {
 			t.Fatal("migration changed existing authority")
 		}
 	})

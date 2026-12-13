@@ -136,9 +136,9 @@ func (a *Agent) addresses(ctx context.Context, t protocol.Target) ([]netip.Addr,
 	}
 	if t.LocalLine != "" {
 		if !a.allowedLocal(t) {
-			return nil, denied
+			return a.directIP(ctx, t)
 		}
-		// 已由本机指定，不解析面板传来的地址，不允许失败后回落到公网或其他网卡。
+		// 仅保留 beta.9 既有精确配置，绝不把公网连接失败作为切换到回环的依据。
 		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", t.Host)
@@ -203,7 +203,7 @@ func (a *Agent) dial(ctx context.Context, t protocol.Target) (*net.TCPConn, erro
 		deadline, _ := ctx.Deadline()
 		sub, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(ips)-i))
 		var c net.Conn
-		c, e = (&net.Dialer{KeepAlive: 15 * time.Second}).DialContext(sub, "tcp", protocol.Address(p.String(), t.Port))
+		c, e = connect(sub, t, p)
 		stop()
 		if e == nil {
 			return c.(*net.TCPConn), nil
@@ -272,7 +272,9 @@ func (a *Agent) validate(raw []byte, v *protocol.Version) ([]protocol.Route, err
 		}
 		if r.LocalLine != "" {
 			if !a.allowedLocal(r.Target) {
-				return nil, denied
+				if _, ok := a.directCandidate(r.Target); !ok {
+					return nil, localAddressDenied
+				}
 			}
 			continue
 		}
@@ -382,12 +384,18 @@ func (a *Agent) step(ctx context.Context) (protocol.Reply, bool, error) {
 	if errors.Is(e, invalidSnapshot) {
 		return r, false, errors.Join(fatal, e)
 	}
+	if e == nil {
+		e = a.checkNewServices(ctx, routes)
+	}
 	// 提交前检查可解析的域名，暂时 DNS 失败不等同于策略拒绝。
 	if e == nil {
 		budget, stop := context.WithTimeout(ctx, 1500*time.Millisecond)
 		for _, route := range routes {
 			if budget.Err() != nil {
 				break
+			}
+			if route.LocalLine != "" {
+				continue
 			}
 			if _, err := a.resolve(budget, route.Target); errors.Is(err, denied) {
 				e = denied

@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.9
+  version: 0.1.0-beta.10
 servers:
 - url: "/api/v1"
 security:
@@ -619,16 +619,8 @@ paths:
               properties:
                 action:
                   type: string
-                  enum: [redeploy, uninstall, authorize-local]
+                  enum: [redeploy, uninstall]
                   description: 仅已绑定线路可传，不与 listenPort 同用。省略时生成首次安装命令。
-                host:
-                  type: string
-                  description: 仅 authorize-local 时必填，须与本线路已保存的本机落地一致
-                port:
-                  type: integer
-                  minimum: 1
-                  maximum: 65535
-                  description: 仅 authorize-local 时必填，须为已保存的本机服务端口
                 listenPort:
                   type: integer
                   description: 仅用于无规则的直连线路
@@ -1062,7 +1054,7 @@ components:
         localReady:
           type: boolean
           readOnly: true
-          description: 本机服务已由该入口 Agent 明确授权，不代表服务可达。
+          description: 最近上报的 Agent 支持同机直连或有该端点的旧版配置，不代表服务可达。
         endpointRev:
           type: integer
           readOnly: true
