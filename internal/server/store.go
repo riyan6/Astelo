@@ -1,6 +1,7 @@
 package server
 
 import (
+	"astral/internal/approval"
 	"astral/internal/protocol"
 	"astral/migrations"
 	"crypto/rand"
@@ -21,6 +22,7 @@ import (
 type M = map[string]any
 type Server struct {
 	DB             *sql.DB
+	Approver       *approval.Client
 	Origin, Static string
 	Measure        bool
 	login          chan struct{}
@@ -29,6 +31,8 @@ type Server struct {
 type tx struct {
 	*sql.Tx
 	actor, request string
+	approver       *approval.Client
+	origin         string
 }
 type problem struct {
 	status        int
@@ -110,7 +114,7 @@ func (s *Server) transact(f func(tx)) (err error) {
 		return e
 	}
 	defer a.Rollback()
-	f(tx{a, "system", random(12)})
+	f(tx{Tx: a, actor: "system", request: random(12), approver: s.Approver, origin: s.Origin})
 	return a.Commit()
 }
 func (t tx) exec(q string, args ...any) int64 {

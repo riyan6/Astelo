@@ -1,6 +1,7 @@
 package main
 
 import (
+	"astral/internal/approval"
 	"astral/internal/protocol"
 	"astral/internal/server"
 	"bytes"
@@ -39,6 +40,11 @@ func run() error {
 		return nil
 	}
 	args := flag.Args()
+	if len(args) == 1 && args[0] == "signer" {
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+		defer stop()
+		return approval.Run(ctx, approval.Socket)
+	}
 	if flag.Arg(0) == "keygen" && len(args) == 2 {
 		pub, priv, e := ed25519.GenerateKey(rand.Reader)
 		if e != nil {
@@ -86,6 +92,7 @@ func run() error {
 		return e
 	}
 	defer s.DB.Close()
+	s.Approver = &approval.Client{Path: approval.Socket, PublicKey: pub}
 	s.Static = c.StaticDir
 	s.Origin = c.PublicOrigin
 	s.Measure = c.MeasurementEnabled == nil || *c.MeasurementEnabled

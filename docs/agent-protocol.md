@@ -4,6 +4,8 @@
 
 ## 集中审核
 
+默认使用下述管理机 CLI；也可显式启用[面板单项审核](panel-approval.md)。后者在独立进程使用相同签名格式，不更改 Agent 协议。
+
 管理机 CLI 对全部待审 TCP 端点按 ID 排序，计算紧凑 JSON 数组的 SHA-256。approve 在事务内重算并比对审核摘要，清单变化需要重新审核。对每个 Target 单独签名，Agent 首次部署时固定同一 Ed25519 公钥。签名消息由 ASCII 前缀、换行和如下顺序的 Go JSON 组成。
 
 ```text

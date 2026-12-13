@@ -1,11 +1,5 @@
-本版简化 Server 和 Agent 首次部署。支持交互式安装与 AI 无人值守参数，自动识别 Linux AMD64 / ARM64、下载发布包并校验 SHA-256。
+管理端可选在网页核对并确认落地，不必每次登录服务器。默认仍用命令行审核；在线签名需单独启用，入口继续用原公钥验证。转发页补充了落地选择提示。
 
-```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.2/install.sh -o /root/install.sh && bash /root/install.sh
-```
+**已有 beta.1 / beta.2 管理端**：使用 [升级说明](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.3/docs/deployment.md#upgrade-server) 中的 `upgrade-server.sh`，不要重装或重新签发。默认保留原审核方式。要在网页确认落地，先阅读[权限变化](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.3/docs/panel-approval.md)，然后在升级命令后加 `--enable-panel-approval`。本版无需数据库迁移或入口升级。
 
-管理机自动初始化数据库、签名密钥和管理员，空机可选配置 Caddy。网页新建入口后，在管理机运行 `bash /root/install.sh issue LINE-01`，将生成的私密绑定文件安全传至对应入口。Agent 安装时无需手写 JSON。
-
-[安装命令与 AI 部署参数](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.2/docs/deployment.md)
-
-仅用于首次安装，不覆盖已有部署。已有测试版请按升级说明操作。只支持 TCP，真实业务兼容性、线路性能和长时间运行仍待 VPS 验证。
+**首次安装**：按 [管理机与入口安装指南](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.3/docs/deployment.md) 分别安装。支持 Linux AMD64 / ARM64、systemd，只支持 TCP。实际线路与长时间运行仍需在自有环境验证。

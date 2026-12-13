@@ -74,15 +74,19 @@ func (t tx) backup() Backup {
 func (t tx) network() M {
 	b := t.backup()
 	lines, exits, states := []any{}, []any{}, []M{}
+	online := t.approver.Enabled()
 	for _, x := range b.Exits {
-		var approved bool
-		var rev int64
-		t.scan("select signature<>'',endpoint_rev from exits where id=?", []any{x.ID}, &approved, &rev)
+		a := t.approvalTarget(x.ID)
+		var digest string
+		if online && a.Signature == "" && x.Protocol == "TCP" {
+			digest = protocol.Hash(a.Message())
+		}
 		exits = append(exits, struct {
 			Exit
-			Approved bool  `json:"approved"`
-			Rev      int64 `json:"endpointRev"`
-		}{x, approved, rev})
+			Approved bool   `json:"approved"`
+			Rev      int64  `json:"endpointRev"`
+			Digest   string `json:"approvalDigest,omitempty"`
+		}{x, a.Signature != "", a.Rev, digest})
 	}
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues string
@@ -126,7 +130,7 @@ func (t tx) network() M {
 		}
 		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "appliedListeners": listeners})
 	}
-	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
+	return M{"panelApproval": online, "revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
 }
 func (t tx) operation(id string) M {
 	var rev int64

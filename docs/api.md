@@ -8,6 +8,7 @@
 |GET /network|revision、lines、exits、rules、lineStates 的一致视图|
 |POST /lines、/exits、/rules|新增完整对象，id 由调用者生成|
 |PUT 或 DELETE /lines/{id}、/exits/{id}、/rules/{id}|全量替换可写字段或删除，删除无正文|
+|POST /exits/{id}/approve|显式批准一个待审 TCP 端点，需启用[面板审核](panel-approval.md)|
 |POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
 |POST /rules/{id}/switch|exitId 和可选 mode，默认 smooth，force 断开该规则的旧会话|
 |POST /rules/{id}/enabled|enabled 必填布尔|
@@ -39,6 +40,11 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 只修改目标。相同目标不产生新版本。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
 资产共有 id、name、region、host、provider、expires、remark。线路另有 type。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、approved、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+
+## 面板审核
+
+GET /network 返回 panelApproval，开启时待审 TCP 落地带只读 approvalDigest（目标签名原文的 SHA-256）。
+POST /exits/{id}/approve 使用与其他写入相同的 Origin、会话、CSRF、If-Match、Idempotency-Key，正文仅含 host、port、endpointRev、digest（对应 approvalDigest）。事务内核对目标和版本，签名后用管理端配置公钥复核，记录审计并更新受影响的线路。403 表示在线审核未启用或鉴权失败；409 目标已变更；412 全局配置冲突；422 目标不符合策略；503 签名服务不可用或密钥不匹配。
 
 ## 状态和测量
 

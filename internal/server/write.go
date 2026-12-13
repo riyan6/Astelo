@@ -87,6 +87,8 @@ func (t tx) mutate(method, path string, b []byte) M {
 		t.restore(b, false)
 		action = "恢复备份"
 		catalog = true
+	case method == "POST" && len(parts) == 3 && kind == "exits" && sub == "approve":
+		return t.approveExit(id, b)
 	case method == "POST" && path == "exits/import":
 		var req struct{ Items []Exit }
 		decode(b, &req)

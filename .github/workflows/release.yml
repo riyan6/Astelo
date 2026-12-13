@@ -2,16 +2,36 @@ name: Release Astelo
 on:
   push:
     tags: ['v*']
+    branches: ['release/v*', 'candidate/v*']
 permissions:
   contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Validate release version and branch
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=$GITHUB_REF_NAME
+          if [[ $GITHUB_REF_TYPE == branch ]]; then
+            tag=${GITHUB_REF_NAME#*/}
+            if [[ $GITHUB_REF_NAME == release/* ]]; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+            fi
+          fi
+          [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
+          grep -Fxq "tag=$tag" install.sh
+          grep -Fxq "tag=$tag" upgrade-server.sh
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
@@ -23,14 +43,17 @@ jobs:
       - run: pnpm lint && pnpm build
       - run: go test ./... && go test -race ./... && go vet ./...
       - name: Build and verify Linux archives
+        env:
+          TAG: ${{ steps.version.outputs.tag }}
         run: |
           bash -n install.sh
+          bash -n upgrade-server.sh
           bash -n deploy/install.sh
-          bash scripts/package.sh "$GITHUB_REF_NAME"
+          bash scripts/package.sh "$TAG"
           cd release
           sha256sum -c SHA256SUMS
           for arch in amd64 arm64; do
-            dir="astelo-$GITHUB_REF_NAME-linux-$arch"
+            dir="astelo-$TAG-linux-$arch"
             tar xzf "$dir.tar.gz"
             test -s "$dir/dist/index.html"
             test -x "$dir/deploy/install.sh"
@@ -39,9 +62,9 @@ jobs:
               test -s "$dir/deploy/systemd/astelo-$role.service"
             done
           done
-          cd "astelo-$GITHUB_REF_NAME-linux-amd64"
-          test "$(./astelo-server --version)" = "$GITHUB_REF_NAME"
-          test "$(./astelo-agent --version)" = "$GITHUB_REF_NAME"
+          cd "astelo-$TAG-linux-amd64"
+          test "$(./astelo-server --version)" = "$TAG"
+          test "$(./astelo-agent --version)" = "$TAG"
           key=$(./astelo-server keygen "$RUNNER_TEMP/test.key")
           jq --arg k "$key" '.publicKey=$k | .database="test.db"' deploy/examples/server.json > server.json
           ./astelo-server --config server.json migrate
@@ -49,8 +72,12 @@ jobs:
           chmod 600 agent.token
           jq --arg k "$key" '.publicKey=$k | .tokenFile="agent.token"' deploy/examples/agent.json > agent.json
           ./astelo-agent --config agent.json check-config
-      - name: Test interactive Server and unattended Agent on systemd
-        run: sudo bash scripts/test-install.sh github-runner
+      - name: Test installation and management upgrade on systemd
+        run: |
+          mkdir "$RUNNER_TEMP/beta2"
+          git archive a41307c2e367adac87f29eb13dc46223dfb51d44 | tar xf - -C "$RUNNER_TEMP/beta2"
+          (cd "$RUNNER_TEMP/beta2" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.2" -o "$RUNNER_TEMP/old-server" ./cmd/server)
+          sudo bash scripts/test-install.sh github-runner "$RUNNER_TEMP/old-server"
       - uses: actions/upload-artifact@v4
         with:
           name: packages
@@ -58,8 +85,10 @@ jobs:
             release/*.tar.gz
             release/SHA256SUMS
             release/install.sh
+            release/upgrade-server.sh
           if-no-files-found: error
   publish:
+    if: github.ref_type == 'tag' || startsWith(github.ref, 'refs/heads/release/v')
     needs: build
     runs-on: ubuntu-latest
     permissions:
@@ -75,11 +104,19 @@ jobs:
       - name: Publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
         run: |
           cd release
           sha256sum -c SHA256SUMS
+          if [[ $GITHUB_REF_TYPE == branch ]]; then
+            test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)" = "$GITHUB_SHA"
+            # Never change an existing tag. A retry may reuse this exact lightweight tag.
+            if ! gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f "ref=refs/tags/$TAG" -f "sha=$GITHUB_SHA" --silent; then
+              test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq .object.sha)" = "$GITHUB_SHA"
+            fi
+          fi
           flags=()
-          if [[ $GITHUB_REF_NAME == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
-            --title "Astelo $GITHUB_REF_NAME" --notes-file ../docs/release-notes.md \
-            *.tar.gz SHA256SUMS install.sh
+          if [[ $TAG == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$TAG" --verify-tag "${flags[@]}" \
+            --title "Astelo $TAG" --notes-file ../docs/release-notes.md \
+            *.tar.gz SHA256SUMS install.sh upgrade-server.sh

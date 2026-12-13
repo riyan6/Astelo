@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.2` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.3` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -11,7 +11,7 @@
 在管理机和每台入口机的 root 终端分别下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.2/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.3/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -55,7 +55,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.2
+  tag=v0.1.0-beta.3
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -75,7 +75,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.2-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.3-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -216,6 +216,38 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 查日志用 `journalctl -u astelo-server -n 80 --no-pager` 或 `journalctl -u astelo-agent -n 80 --no-pager`。分享日志前清除敏感信息。管理端显示已应用只证明监听和路由已确认。
 
 ## 7. 备份、升级及恢复
+
+<a id="upgrade-server"></a>
+### 已有管理机：从 beta.1 / beta.2 升至 beta.3
+
+仅适用于默认路径、原 systemd 单元、监听 `127.0.0.1:8080` 且运行正常的管理端。自定义部署请按下方手动步骤更新。**不要重跑首次安装、初始化、密钥生成或入口签发命令。** 此版本不变更数据库结构，已有 beta.1 / beta.2 入口不必重装。未安装入口时，升级管理端不会替你安装 Agent，仍需按本文入口机步骤单独部署。
+
+先加密备份配置和密钥，安排短暂管理端维护窗口，暂停其他写库操作。管理机 root Bash 执行以下命令，只下载并校验脚本：
+
+```bash
+(
+  set -eu
+  umask 077
+  cd /root
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.3
+  dir=$(mktemp -d)
+  curl -fsSL --retry 3 "$url/upgrade-server.sh" -o "$dir/upgrade-server.sh"
+  curl -fsSL --retry 3 "$url/SHA256SUMS" -o "$dir/SHA256SUMS"
+  (cd "$dir" && awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -)
+  install -m 0700 "$dir/upgrade-server.sh" /root/astelo-upgrade-beta3.sh
+)
+```
+
+校验成功后，以下命令**二选一**：
+
+- 保留默认命令行审核：`bash /root/astelo-upgrade-beta3.sh`。
+- 需要在网页确认落地：先阅读[在线签名的权限与风险](panel-approval.md)，再执行 `bash /root/astelo-upgrade-beta3.sh --enable-panel-approval`。该选项会单独安装并启用签名服务，要求支持 systemd 凭据且原签名私钥位于默认路径。网页管理员能确认目标，不再强制每次通过 SSH 复核。
+
+脚本按架构下载并校验发布包。停服后在 `/opt/astelo/.upgrade.*/backup` 保留原程序、页面、配置、服务单元、SQLite 主库及存在的 WAL；不会替换已有配置、数据库、密钥、反代或入口。请妥善保管含敏感信息的备份。管理服务验证失败会尝试恢复旧程序和页面并重新启动，不会自动回写旧库。若只有可选签名服务失败，管理端保留已验证的新版本，请检查脚本提示和服务日志。
+
+成功后在浏览器强制刷新，核对原账号、入口与规则，检查域名下的 `/readyz` 返回 200。使用 `/opt/astelo/astelo-server --version` 核对版本，使用 `systemctl is-active astelo-signer` 核对是否启用网页审核。回滚已启用网页审核的管理端前，先按[网页审核说明](panel-approval.md)停用签名服务。
+
+### 手动备份与升级
 
 业务 JSON 导出不含签名、登录信息、Agent 凭据和测量历史。只可向空配置恢复，恢复后重新审核。完整备份需安装 sqlite3 并加密保存以下文件，切勿只复制运行中的数据库主文件。
 
