@@ -1,9 +1,9 @@
 package server
 
 import (
-	"astral/internal/approval"
 	"astral/internal/protocol"
 	"astral/migrations"
+	"crypto/ed25519"
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
@@ -22,7 +22,7 @@ import (
 type M = map[string]any
 type Server struct {
 	DB             *sql.DB
-	Approver       *approval.Client
+	signingKey     ed25519.PrivateKey
 	Origin, Static string
 	Measure        bool
 	login          chan struct{}
@@ -31,7 +31,7 @@ type Server struct {
 type tx struct {
 	*sql.Tx
 	actor, request string
-	approver       *approval.Client
+	signingKey     ed25519.PrivateKey
 	origin         string
 }
 type problem struct {
@@ -114,7 +114,7 @@ func (s *Server) transact(f func(tx)) (err error) {
 		return e
 	}
 	defer a.Rollback()
-	f(tx{Tx: a, actor: "system", request: random(12), approver: s.Approver, origin: s.Origin})
+	f(tx{Tx: a, actor: "system", request: random(12), signingKey: s.signingKey, origin: s.Origin})
 	return a.Commit()
 }
 func (t tx) exec(q string, args ...any) int64 {

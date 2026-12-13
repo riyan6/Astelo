@@ -515,7 +515,7 @@ export function DashboardPage() {
                           aria-pressed={destination === id}
                           disabled={
                             busy ||
-                            !exits[id].approved ||
+                            exits[id].protocol !== "TCP" ||
                             (source !== null && !eligible(sources[source].rule!, exits[id]))
                           }
                           data-active={targets.includes(id)}

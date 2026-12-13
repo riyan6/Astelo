@@ -15,6 +15,10 @@ etc=/etc/$account
 state=/var/lib/$account
 for cmd in systemctl getent useradd runuser install; do command -v "$cmd" >/dev/null; done
 test -d /run/systemd/system
+if [[ $role == server ]]; then
+  version=$(systemctl --version | awk 'NR==1 {print $2}')
+  [[ $version =~ ^[0-9]+$ && $version -ge 247 ]] || { echo '管理端需要 systemd 247 或更高版本' >&2; exit 1; }
+fi
 test -s VERSION && test "$(./"$service" --version)" = "$(cat VERSION)" || { echo '请使用对应架构的 Release 解压目录' >&2; exit 1; }
 for path in "$base/$service" "$etc" "$state" "/etc/systemd/system/$service.service"; do
   if [[ -e $path || -L $path ]]; then

@@ -2,7 +2,6 @@ package server
 
 import (
 	"astral/internal/protocol"
-	"crypto/ed25519"
 	"database/sql"
 	"encoding/json"
 	"fmt"
@@ -20,31 +19,6 @@ func (t tx) targets() []protocol.Target {
 	return out
 }
 
-// 私钥只交给离线审核命令。签名覆盖不可复用的资产 UID、版本和精确地址。
-func (s *Server) Review(key ed25519.PrivateKey, expected string) ([]protocol.Target, string, error) {
-	var pending []protocol.Target
-	var digest string
-	err := s.transact(func(t tx) {
-		for _, a := range t.targets() {
-			if a.Signature == "" {
-				pending = append(pending, a)
-			}
-		}
-		digest = protocol.Hash(encode(pending))
-		if expected == "" {
-			return
-		}
-		require(expected == digest && len(pending) > 0 && len(key) == 64, "请重新审核清单")
-		for _, a := range pending {
-			t.exec("update exits set signature=? where uid=?", enc.EncodeToString(ed25519.Sign(key, a.Message())), a.UID)
-			t.audit("批准落地", a.ID+" "+protocol.Address(a.Host, a.Port), "")
-		}
-		t.exec("update config_meta set revision=revision+1,catalog_rev=catalog_rev+1")
-		t.exec("update refresh_lines set state='cancelled' where state='pending'")
-		publish(t, "集中授权", "targets", "")
-	})
-	return pending, digest, err
-}
 func (s *Server) Binding(action, line string) (M, error) {
 	out := M{}
 	err := s.transact(func(t tx) {

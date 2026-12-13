@@ -1,6 +1,8 @@
 package server
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"path/filepath"
 	"testing"
 )
@@ -12,6 +14,14 @@ func database(t *testing.T) *Server {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { s.DB.Close() })
+	s.Origin = "https://panel.example"
+	pub, key, e := ed25519.GenerateKey(rand.Reader)
+	if e != nil {
+		t.Fatal(e)
+	}
+	if e = s.SetSigningKey(pub, key); e != nil {
+		t.Fatal(e)
+	}
 	return s
 }
 func TestStore(t *testing.T) {

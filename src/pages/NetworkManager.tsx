@@ -2,7 +2,6 @@ import { Fragment, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
-import { ApproveExit } from "@/components/approve-exit"
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -65,7 +64,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     importExits,
     revision,
     busy,
-    panelApproval,
   } = useNetwork()
   const [rev, setRev] = useState(revision)
   const mobile = useIsMobile()
@@ -151,7 +149,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               new Set(affected.map((r) => r.lineId)).size +
               " 条线路、" +
               affected.length +
-              " 条规则。新端点需要重新审核，确认修改？",
+              " 条规则。新连接将使用修改后的地址，确认修改？",
           )
         )
           return
@@ -331,8 +329,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                           <div className="text-xs text-muted-foreground">
                             {item.protocol === "UDP"
                               ? "UDP · 仅登记"
-                              : item.compatGroup + " · " + (item.approved ? "已审核" : "待集中审核")}
-                            <ApproveExit exit={item} revision={revision} />
+                              : item.compatGroup + " · TCP"}
                           </div>
                         )}
                         {"agent" in item && (
@@ -595,8 +592,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                     ))}
                   </datalist>
                   <p className="text-xs text-muted-foreground">
-                    仅填写标识，不要填写密钥。新增或修改地址后，
-                    {panelApproval ? "点击「审核落地」确认地址和端口。" : "在管理机集中审核。"}
+                    仅填写标识，不要填写密钥。保存后即可在同组转发中选择。
                   </p>
                 </div>
               )}

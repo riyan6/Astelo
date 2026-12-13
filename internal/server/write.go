@@ -56,13 +56,13 @@ func (t tx) restore(raw []byte, preview bool) M {
 		t.addExit(x)
 	}
 	for _, r := range b.Rules {
-		t.rule(r, nil, false, true)
+		t.rule(r, nil, false)
 	}
 	if preview {
 		t.exec("rollback to preview")
 	}
 	t.exec("release preview")
-	warnings = append(warnings, "恢复后需重新签名批准落地，再绑定入口")
+	warnings = append(warnings, "恢复后需重新绑定入口")
 	return M{"counts": M{"lines": len(b.Lines), "exits": len(b.Exits), "rules": len(b.Rules)}, "warnings": warnings, "revision": t.revision()}
 }
 func (t tx) mutate(method, path string, b []byte) M {
@@ -87,8 +87,6 @@ func (t tx) mutate(method, path string, b []byte) M {
 		t.restore(b, false)
 		action = "恢复备份"
 		catalog = true
-	case method == "POST" && len(parts) == 3 && kind == "exits" && sub == "approve":
-		return t.approveExit(id, b)
 	case method == "POST" && path == "exits/import":
 		var req struct{ Items []Exit }
 		decode(b, &req)
@@ -177,6 +175,9 @@ func (t tx) mutate(method, path string, b []byte) M {
 			}
 			catalog = old.Host != x.Host || old.Port != x.Port || old.Protocol != x.Protocol
 			t.exec(`update exits set name=?,region=?,provider=?,host=?,port=?,protocol=?,ip_type=?,expires=?,remark=?,compat_group=?,endpoint_rev=endpoint_rev+?,signature=case when ? then '' else signature end where id=?`, x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group, catalog, catalog, id)
+			if catalog && x.Protocol == "TCP" {
+				t.signExit(id)
+			}
 		}
 	case kind == "rules" && len(parts) <= 3:
 		var old *Rule
@@ -215,7 +216,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 		default:
 			fail(404, "NOT_FOUND", "接口不存在")
 		}
-		t.rule(a, old, force, false)
+		catalog = t.rule(a, old, force)
 		detail = fmt.Sprintf("%s %s :%d → %s", a.ID, a.Line, a.Port, a.Exit)
 		if old != nil {
 			detail += " 原落地 " + old.Exit
@@ -223,7 +224,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 	default:
 		fail(404, "NOT_FOUND", "接口不存在")
 	}
-	if !force && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
+	if !(kind == "rules" && catalog) && !force && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
 		return M{"revision": t.revision(), "state": "unchanged", "operationId": nil, "deliveries": []any{}}
 	}
 	t.exec("update config_meta set revision=revision+1,catalog_rev=catalog_rev+?", catalog)

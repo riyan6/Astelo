@@ -1,7 +1,6 @@
 package main
 
 import (
-	"astral/internal/approval"
 	"astral/internal/protocol"
 	"astral/internal/server"
 	"bytes"
@@ -21,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"syscall"
 	"time"
 )
@@ -40,11 +40,6 @@ func run() error {
 		return nil
 	}
 	args := flag.Args()
-	if len(args) == 1 && args[0] == "signer" {
-		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
-		defer stop()
-		return approval.Run(ctx, approval.Socket)
-	}
 	if flag.Arg(0) == "keygen" && len(args) == 2 {
 		pub, priv, e := ed25519.GenerateKey(rand.Reader)
 		if e != nil {
@@ -92,7 +87,6 @@ func run() error {
 		return e
 	}
 	defer s.DB.Close()
-	s.Approver = &approval.Client{Path: approval.Socket, PublicKey: pub}
 	s.Static = c.StaticDir
 	s.Origin = c.PublicOrigin
 	s.Measure = c.MeasurementEnabled == nil || *c.MeasurementEnabled
@@ -137,37 +131,21 @@ func run() error {
 			m["publicKey"] = c.PublicKey
 		}
 		return json.NewEncoder(os.Stdout).Encode(m)
-	case "review", "approve":
-		var k []byte
-		if args[0] == "approve" {
-			if len(args) != 3 || args[2] == "" {
-				return errors.New("approve KEYFILE DIGEST")
-			}
-			if args[1] == "-" {
-				k, e = io.ReadAll(io.LimitReader(os.Stdin, 65))
-			} else {
-				st, err := os.Stat(args[1])
-				if err != nil {
-					return err
-				}
-				if st.Mode().Perm()&0077 != 0 {
-					return errors.New("private key permissions")
-				}
-				k, e = os.ReadFile(args[1])
-			}
-			if e != nil {
-				return e
-			}
-			if len(k) != 64 || !bytes.Equal(ed25519.NewKeyFromSeed(k[:32]), k) || base64.RawStdEncoding.EncodeToString(k[32:]) != c.PublicKey {
-				return errors.New("signing key does not match configured publicKey")
-			}
-		}
-		pending, h, e := s.Review(k, flag.Arg(2))
-		if e != nil {
-			return e
-		}
-		return json.NewEncoder(os.Stdout).Encode(server.M{"targets": pending, "digest": h})
 	case "serve", "":
+		// 只有启动 HTTP 服务需要凭据，迁移、签发入口和管理账号命令不读取私钥。
+		dir := os.Getenv("CREDENTIALS_DIRECTORY")
+		if !filepath.IsAbs(dir) {
+			return errors.New("missing systemd signing credential: check astelo-server.service LoadCredential")
+		}
+		key, err := os.ReadFile(filepath.Join(dir, "approval.key"))
+		if err != nil {
+			return errors.New("cannot read systemd signing credential approval.key")
+		}
+		err = s.SetSigningKey(pub, key)
+		clear(key)
+		if err != nil {
+			return err
+		}
 	default:
 		return errors.New("unknown command")
 	}

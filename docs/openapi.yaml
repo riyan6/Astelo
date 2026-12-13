@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.3
+  version: 0.1.0-beta.4
 servers:
 - url: "/api/v1"
 security:
@@ -266,70 +266,6 @@ paths:
           application/json:
             schema:
               "$ref": "#/components/schemas/Exit"
-  "/exits/{id}/approve":
-    post:
-      summary: 批准单个待审核的 TCP 落地（可选）
-      responses:
-        default:
-          description: 请求失败
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/Error"
-        '200':
-          description: 已处理
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/Operation"
-        '202':
-          description: 等待执行
-          content:
-            application/json:
-              schema:
-                "$ref": "#/components/schemas/Operation"
-      parameters:
-      - name: id
-        in: path
-        required: true
-        schema:
-          type: string
-      - name: X-CSRF-Token
-        in: header
-        required: true
-        schema:
-          type: string
-      - name: If-Match
-        in: header
-        required: true
-        schema:
-          type: string
-      - name: Idempotency-Key
-        in: header
-        required: true
-        schema:
-          type: string
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [host, port, endpointRev, digest]
-              properties:
-                host:
-                  type: string
-                port:
-                  type: integer
-                  minimum: 1
-                  maximum: 65535
-                endpointRev:
-                  type: integer
-                  minimum: 1
-                digest:
-                  type: string
-                  pattern: "^[0-9a-f]{64}$"
   "/exits/{id}":
     put:
       summary: 编辑 Exit
@@ -1036,14 +972,8 @@ components:
     Exit:
       type: object
       properties:
-        approvalDigest:
-          type: string
-          readOnly: true
         endpointRev:
           type: integer
-          readOnly: true
-        approved:
-          type: boolean
           readOnly: true
         id:
           type: string
@@ -1235,9 +1165,6 @@ components:
     Network:
       type: object
       properties:
-        panelApproval:
-          type: boolean
-          readOnly: true
         revision:
           type: integer
         lines:

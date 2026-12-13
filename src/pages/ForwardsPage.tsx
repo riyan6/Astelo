@@ -1,4 +1,3 @@
-import { ApproveExit } from "@/components/approve-exit"
 import { LineStatus } from "@/components/line-status"
 import { ExitPicker } from "@/components/exit-picker"
 import * as React from "react"
@@ -27,8 +26,7 @@ const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
 
 export function ForwardsPage() {
-  const { lines, exits, rules, saveRule, deleteRule, enable, revision, busy, panelApproval } =
-    useNetwork()
+  const { lines, exits, rules, saveRule, deleteRule, enable, revision, busy } = useNetwork()
   const [params, setParams] = useSearchParams()
   const isMobile = useIsMobile()
   const lineFilter = params.get("line") ?? ""
@@ -46,14 +44,13 @@ export function ForwardsPage() {
   const [rev, setRev] = React.useState(revision)
   const [group, setGroup] = React.useState(defaultGroup)
   const groupExits = tcpExits.filter((x) => x.compatGroup === group)
-  const pending = groupExits.filter((x) => !x.approved)
-  const selected = groupExits.find((x) => x.id === exitId && (x.approved || panelApproval))
+  const selected = groupExits.find((x) => x.id === exitId)
   const [port, setPort] = React.useState("")
   const [remark, setRemark] = React.useState("")
   const [error, setError] = React.useState("")
 
   let placeholder = "请选择落地节点"
-  let hint = "同组已审核的 TCP 落地可用于多条转发。"
+  let hint = "同组的 TCP 落地可用于多条转发。"
   if (!groups.length) {
     placeholder = "暂无 TCP 落地"
     hint = "转发仅支持 TCP，请先添加 TCP 落地。"
@@ -63,12 +60,6 @@ export function ForwardsPage() {
   } else if (!groupExits.length) {
     placeholder = "本组暂无 TCP 落地"
     hint = "分组已变更，请重新打开表单。"
-  } else if (pending.length) {
-    if (pending.length === groupExits.length) placeholder = "本组落地均待审核"
-    const subject = pending.length === 1 ? `「${pending[0].name}」` : `本组 ${pending.length} 个落地`
-    hint = panelApproval
-      ? `${subject}待审核。选择节点并点击「审核落地」，核对地址后即可使用。`
-      : `${subject}待集中审核。请在管理机完成审核，或启用面板审核。`
   }
 
   function updateParam(key: string, value: string) {
@@ -99,8 +90,8 @@ export function ForwardsPage() {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const numericPort = Number(port)
-    if (!lines.some((item) => item.id === lineId) || !selected?.approved) {
-      setError("请选择有效的入口线路和同组已审核的 TCP 落地")
+    if (!lines.some((item) => item.id === lineId) || !selected) {
+      setError("请选择有效的入口线路和同组的 TCP 落地")
       return
     }
     if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) {
@@ -492,9 +483,8 @@ export function ForwardsPage() {
               >
                 <option value="">{placeholder}</option>
                 {groupExits.map((exit) => (
-                  <option key={exit.id} value={exit.id} disabled={!exit.approved && !panelApproval}>
-                    {exit.name} · {endpoint(exit.host, exit.port)} ·{" "}
-                    {exit.approved ? "TCP" : "待集中审核"}
+                  <option key={exit.id} value={exit.id}>
+                    {exit.name} · {endpoint(exit.host, exit.port)} · TCP
                   </option>
                 ))}
               </select>
@@ -504,13 +494,12 @@ export function ForwardsPage() {
                 className="break-words text-xs leading-5 text-muted-foreground"
               >
                 {hint}
-                {(!groups.length || (!panelApproval && pending.length > 0)) && (
+                {!groups.length && (
                   <Link to="/exits" className="ml-1 underline underline-offset-2">
                     查看落地管理
                   </Link>
                 )}
               </p>
-              {selected && <ApproveExit exit={selected} revision={rev} onApproved={setRev} />}
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="forward-remark">备注</Label>
@@ -528,7 +517,7 @@ export function ForwardsPage() {
             )}
           </form>
           <DrawerFooter>
-            <Button type="submit" disabled={busy || !selected?.approved} form="forward-form">
+            <Button type="submit" disabled={busy || !selected} form="forward-form">
               保存
             </Button>
             <DrawerClose render={<Button type="button" variant="outline" />}>取消</DrawerClose>

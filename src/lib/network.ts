@@ -50,8 +50,6 @@ export type ExitNode = Asset & {
   protocol: "TCP" | "UDP"
   ipType: string
   compatGroup: string
-  approved?: boolean
-  approvalDigest?: string
   endpointRev?: number
 }
 export type ForwardRule = {
@@ -86,7 +84,6 @@ export type LineState = {
   lastSeen: number | null
 }
 type Network = {
-  panelApproval: boolean
   revision: number
   lines: Line[]
   exits: ExitNode[]
@@ -95,13 +92,11 @@ type Network = {
 }
 type View = Network & { email: string; loaded: boolean; storageError: string; busy: boolean }
 type Operation = {
-  revision: number
   state: string
   operationId: string | null
   deliveries: { lineId: string; state: string; errorCode: string | null }[]
 }
 const empty: View = {
-  panelApproval: false,
   revision: 0,
   lines: [],
   exits: [],
@@ -223,7 +218,7 @@ async function reload() {
   }
 }
 export function eligible(r: ForwardRule, x: ExitNode) {
-  return x.protocol === "TCP" && x.approved && r.compatGroup === x.compatGroup
+  return x.protocol === "TCP" && r.compatGroup === x.compatGroup
 }
 export function stateText(s?: LineState, line?: Line) {
   if (s?.retirementPending) return "待确认下线"
@@ -286,7 +281,6 @@ export async function write(path: string, method: string, body: unknown, revisio
       )
       void follow(op, session)
     } else toast.success(op.state === "unchanged" ? "配置未变化" : "配置已保存")
-    return op.revision
   } finally {
     if (generation === session) update({ busy: false })
   }
@@ -308,7 +302,7 @@ export function useNetwork() {
       write(
         editing ? "exits/" + x.id : "exits",
         editing ? "PUT" : "POST",
-        { ...x, approved: undefined, endpointRev: undefined, approvalDigest: undefined },
+        { ...x, endpointRev: undefined },
         rev,
       ),
     importExits: (items: ExitNode[], rev: number) => write("exits/import", "POST", { items }, rev),
@@ -320,7 +314,7 @@ export function useNetwork() {
     enable: (r: ForwardRule) =>
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
     switchExit: (rule: ForwardRule, x: ExitNode, force: boolean, rev: number) => {
-      if (!eligible(rule, x)) throw Error("请选择已审核且兼容的 TCP 落地")
+      if (!eligible(rule, x)) throw Error("请选择同组 TCP 落地")
       return write(
         "rules/" + rule.id + "/switch",
         "POST",

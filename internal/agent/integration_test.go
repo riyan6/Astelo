@@ -36,6 +36,9 @@ func TestEndToEnd(t *testing.T) {
 	s, e := server.Open(filepath.Join(dir, "db"))
 	must(e)
 	defer s.DB.Close()
+	pub, signingKey, e := ed25519.GenerateKey(rand.Reader)
+	must(e)
+	must(s.SetSigningKey(pub, signingKey))
 	pass := "test-only-secret"
 	must(s.Admin("test@example.org", pass, false))
 	s.Static = "../../dist"
@@ -109,12 +112,6 @@ func TestEndToEnd(t *testing.T) {
 		}
 		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "region": "日本", "port": port(l), "compatGroup": group}, 200)
 	}
-	pub, priv, e := ed25519.GenerateKey(rand.Reader)
-	must(e)
-	_, hash, e := s.Review(nil, "")
-	must(e)
-	_, _, e = s.Review(priv, hash)
-	must(e)
 	call("GET", "network", nil, 200)
 	binding, e := s.Binding("issue", "L")
 	must(e)

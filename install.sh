@@ -2,7 +2,7 @@
 # Astelo first install. Download and run this file with Bash, as root.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.3
+tag=v0.1.0-beta.4
 repo=https://github.com/riyan6/Astelo
 server=/opt/astelo/astelo-server
 secrets=/root/astelo-secrets
@@ -81,6 +81,8 @@ for path in "/opt/astelo/$service" "/etc/$account" "/var/lib/$account" "/etc/sys
   [[ ! -e $path && ! -L $path ]] || die "$path 已存在，首次安装不会覆盖已有服务"
 done
 if [[ $role == server ]]; then
+  version=$(systemctl --version | awk 'NR==1 {print $2}')
+  [[ $version =~ ^[0-9]+$ && $version -ge 247 ]] || die '管理端需要 systemd 247 或更高版本'
   [[ ! -e $secrets && ! -L $secrets && ! -e /opt/astelo/dist ]] || die '已存在密钥目录或管理端文件，请保留旧配置并检查安装状态'
   ask domain '管理域名（如 panel.example.com）'
   domain=${domain#https://}

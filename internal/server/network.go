@@ -74,19 +74,13 @@ func (t tx) backup() Backup {
 func (t tx) network() M {
 	b := t.backup()
 	lines, exits, states := []any{}, []any{}, []M{}
-	online := t.approver.Enabled()
 	for _, x := range b.Exits {
-		a := t.approvalTarget(x.ID)
-		var digest string
-		if online && a.Signature == "" && x.Protocol == "TCP" {
-			digest = protocol.Hash(a.Message())
-		}
+		var rev int64
+		t.scan("select endpoint_rev from exits where id=?", []any{x.ID}, &rev)
 		exits = append(exits, struct {
 			Exit
-			Approved bool   `json:"approved"`
-			Rev      int64  `json:"endpointRev"`
-			Digest   string `json:"approvalDigest,omitempty"`
-		}{x, a.Signature != "", a.Rev, digest})
+			Rev int64 `json:"endpointRev"`
+		}{x, rev})
 	}
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues string
@@ -130,7 +124,7 @@ func (t tx) network() M {
 		}
 		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "appliedListeners": listeners})
 	}
-	return M{"panelApproval": online, "revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
+	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
 }
 func (t tx) operation(id string) M {
 	var rev int64
@@ -231,6 +225,9 @@ func (x *Exit) validateExit() {
 func (t tx) addExit(x Exit) {
 	x.validateExit()
 	t.exec("insert into exits(id,uid,name,region,provider,host,port,protocol,ip_type,expires,remark,compat_group) values(?,?,?,?,?,?,?,?,?,?,?,?)", x.ID, random(18), x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group)
+	if x.Protocol == "TCP" {
+		t.signExit(x.ID)
+	}
 }
 
 // ACK 丢失时，在最后确认版本和最新版本之间的任何监听都可能仍在接收连接。
@@ -247,7 +244,7 @@ func (t tx) reserved(conflict func(line, host string, r protocol.Route) bool) {
 		}
 	})
 }
-func (t tx) rule(a Rule, old *Rule, force, restore bool) {
+func (t tx) rule(a Rule, old *Rule, force bool) bool {
 	require(protocol.ID.MatchString(a.ID) && a.Enabled != nil && a.Port > 0 && a.Port <= 65535, "规则编号、启用状态或端口无效")
 	a.Remark = clean(a.Remark, 500)
 	a.Group = strings.ToLower(strings.TrimSpace(a.Group))
@@ -258,9 +255,6 @@ func (t tx) rule(a Rule, old *Rule, force, restore bool) {
 	}
 	if group != a.Group {
 		fail(422, "COMPAT_GROUP_MISMATCH", "落地与规则兼容分组不一致")
-	}
-	if !restore && sig == "" && (*a.Enabled || old == nil || old.Exit != a.Exit) {
-		fail(409, "TARGET_DENIED", "请先集中审核落地")
 	}
 	moving := old != nil && (old.Line != a.Line || old.Group != a.Group)
 	if moving && (*old.Enabled || *a.Enabled) {
@@ -282,4 +276,11 @@ func (t tx) rule(a Rule, old *Rule, force, restore bool) {
 	} else {
 		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, force || (*old.Enabled && (!*a.Enabled || old.Port != a.Port)), a.ID)
 	}
+
+	// 老版本中未签名的落地只在明确保存启用的规则时处理，不在升级时批量激活。
+	if *a.Enabled && sig == "" {
+		t.signExit(a.Exit)
+		return true
+	}
+	return false
 }

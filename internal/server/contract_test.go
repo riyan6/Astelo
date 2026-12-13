@@ -2,8 +2,6 @@ package server
 
 import (
 	"astral/internal/protocol"
-	"crypto/ed25519"
-	"crypto/rand"
 	"fmt"
 	"testing"
 )
@@ -73,17 +71,6 @@ func seed(t *testing.T, s *Server) (string, string) {
 			x.mutate("POST", "exits", encode(M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "region": "日本", "port": 443, "compatGroup": "g"}))
 		}
 	})
-	_, priv, e := ed25519.GenerateKey(rand.Reader)
-	if e != nil {
-		t.Fatal(e)
-	}
-	_, h, e := s.Review(nil, "")
-	if e != nil {
-		t.Fatal(e)
-	}
-	if _, _, e = s.Review(priv, h); e != nil {
-		t.Fatal(e)
-	}
 	m, e := s.Binding("issue", "L")
 	if e != nil {
 		t.Fatal(e)

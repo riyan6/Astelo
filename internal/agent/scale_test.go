@@ -37,6 +37,9 @@ func TestScale(t *testing.T) {
 	s, e := server.Open(filepath.Join(dir, "scale.db"))
 	must(e)
 	defer s.DB.Close()
+	pub, signingKey, e := ed25519.GenerateKey(rand.Reader)
+	must(e)
+	must(s.SetSigningKey(pub, signingKey))
 	must(s.Admin("admin@example.org", "test-only-password", false))
 	s.Measure = false
 	ts := httptest.NewTLSServer(s.Handler())
@@ -92,12 +95,6 @@ func TestScale(t *testing.T) {
 	l.Close()
 	_, e = request("POST", "restore", server.M{"schemaVersion": 2, "lines": lines, "exits": exits, "rules": []server.M{{"id": "R", "lineId": "L0", "port": port, "enabled": true, "exitId": "E0", "compatGroup": "g"}}}, 0)
 	must(e)
-	pub, key, e := ed25519.GenerateKey(rand.Reader)
-	must(e)
-	_, hash, e := s.Review(nil, "")
-	must(e)
-	_, _, e = s.Review(key, hash)
-	must(e)
 	binding, e := s.Binding("issue", "L0")
 	must(e)
 	token := filepath.Join(dir, "token")
@@ -132,7 +129,7 @@ func TestScale(t *testing.T) {
 		read := make(chan error, 1)
 		go func() { _, err := request("GET", "latency/history?lineId=L0&exitId=E0&range=7d", nil, -1); read <- err }()
 		start := time.Now()
-		o, err := request("POST", "rules/R/switch", server.M{"exitId": fmt.Sprint("E", 1-i%2)}, 2+i)
+		o, err := request("POST", "rules/R/switch", server.M{"exitId": fmt.Sprint("E", 1-i%2)}, 1+i)
 		if err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}

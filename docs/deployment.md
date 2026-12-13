@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.3` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.4` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -11,7 +11,7 @@
 在管理机和每台入口机的 root 终端分别下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.3/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.4/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -39,7 +39,7 @@ bash /root/install.sh agent --yes --bundle /root/binding.json   --listen-ip 192.
 
 - 将示例地址改成实际值。`--listen-ip` 使用本机真实网卡地址，多网卡请显式指定。`--ports` 接受单个端口或一段连续范围，默认 10001–10002。`--deny-ips` 必填，列出管理机及其他入口的 IP，英文逗号分隔。绑定文件须归 root 所有，权限 600 或 400。
 - 正常退出表示本地已提交首份配置。在网页核对入口在线和确认版本。退出码 2 表示 Agent 服务已启动，但 10 秒内尚未确认同步。请先检查管理域名、HTTPS 和 `journalctl -u astelo-agent -n 50`。脚本拒绝覆盖已有文件，不要通过删除状态目录强制重装。同步成功后移除两端临时绑定文件，保留 /etc 下的 token。
-- 网页录入落地，按下方第 3 节的 review 和 approve 命令集中审核。不要自动批准未经核对的地址。之后直接跳到第 5 节验证平滑与强制切换。
+- 在网页保存 TCP 落地，选择同一兼容组并创建转发。直接跳到第 5 节验证平滑与强制切换。
 
 ## 手动安装（备用）
 
@@ -55,7 +55,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.3
+  tag=v0.1.0-beta.4
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -75,7 +75,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.3-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.4-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -98,7 +98,7 @@ install -d -m 700 /root/astelo-secrets
 )
 ```
 
-私钥只生成一次，保留在 root 目录并加密备份。若已有密钥请直接使用原配对公钥。下面用解压包里的模板生成服务端配置，再通过交互终端设置管理员密码（12–512 字节）。
+私钥只生成一次，保留在 `/root/astelo-secrets/approval.key` 并加密备份。不要移走此文件；systemd 启动时通过 LoadCredential 将密钥提供给管理服务。若已有密钥请直接使用原配对公钥。下面用解压包里的模板生成服务端配置，再通过交互终端设置管理员密码（12–512 字节）。
 
 ```bash
 jq --arg origin "$ORIGIN" --arg key "$(cat /root/astelo-secrets/public.key)" \
@@ -131,18 +131,7 @@ curl -fsS -o /dev/null -w '%{http_code}\n' "$ORIGIN/readyz"
 
 若反代未安装，先完成你选择的 HTTPS 服务配置。两条检查都应返回 200。通过 HTTPS 登录网页，新建一条入口（示例编号 LINE-01），再添加两个配置兼容的 TCP 落地，选相同兼容组。不要直接将示例 IP 当真实目标。
 
-**每次新增落地或改地址后集中审核一次**。先检查全部待审地址和端口。输出 targets 为空或 null 时无需批准。任何一项有误都要先修改再 review。
-
-```bash
-runuser -u astelo -- "$SERVER" review | jq .
-```
-
-核对无误后，复制本次输出的 digest 到下方交互提示。私钥由 root 打开，仅通过标准输入交给这一次 CLI。
-
-```bash
-read -r -p '已核对的 digest > ' digest
-runuser -u astelo -- "$SERVER" approve - "$digest" < /root/astelo-secrets/approval.key
-```
+保存 TCP 落地后可以直接在同组转发中选择。只有创建或启用规则并收到相应入口回执后，转发才会生效。请保护好管理账号和 HTTPS 服务；拥有管理权限的人可以直接变更目标地址。
 
 **每台入口单独签发一次**。保存输出至仅 root 能读取的新文件。不要把 token 发到聊天、工单或命令行参数里。换成自己的线路编号，示例文件名也应同步修改。
 
@@ -207,49 +196,45 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 |---|---|
 | 面板不可访问、登录 403 | 域名、证书、反代、publicOrigin、服务状态、静态目录和系统时钟 |
 | 未安装、离线 | 凭据对应线路、管理域名、HTTPS 信任链、Agent 日志、token 权限 |
-| TARGET_DENIED | 审核是否成功、公钥是否一致、denyIPs 和解析结果。仅允许合规公网目标 |
+| TARGET_DENIED | 公钥是否一致、denyIPs 和解析结果。仅允许合规公网目标 |
 | LISTEN_DENIED、PORT_IN_USE | allowedPorts、listenIp、`ss -lntp`。不要自动结束占用进程 |
 | STATE_WRITE_FAILED | 确认 /var/lib/astelo-agent 归服务用户且权限 0700，磁盘可写 |
 | STALE_REPORT、REPORT_MISMATCH | 排查旧副本、重复启动和版本倒退，勿删除状态文件强行复位 |
-| 无法选择落地 | 检查兼容分组、TCP 协议和审核状态。修改在用地址会触发重新审核，推荐先新增并批准替代端点 |
+| 无法选择落地 | 检查兼容分组、TCP 协议与目标地址。推荐先新增替代端点再切换 |
 
 查日志用 `journalctl -u astelo-server -n 80 --no-pager` 或 `journalctl -u astelo-agent -n 80 --no-pager`。分享日志前清除敏感信息。管理端显示已应用只证明监听和路由已确认。
 
 ## 7. 备份、升级及恢复
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 / beta.2 升至 beta.3
+### 已有管理机：从 beta.1 / beta.2 / beta.3 升至 beta.4
 
-仅适用于默认路径、原 systemd 单元、监听 `127.0.0.1:8080` 且运行正常的管理端。自定义部署请按下方手动步骤更新。**不要重跑首次安装、初始化、密钥生成或入口签发命令。** 此版本不变更数据库结构，已有 beta.1 / beta.2 入口不必重装。未安装入口时，升级管理端不会替你安装 Agent，仍需按本文入口机步骤单独部署。
+适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
-先加密备份配置和密钥，安排短暂管理端维护窗口，暂停其他写库操作。管理机 root Bash 执行以下命令，只下载并校验脚本：
+管理端现直接完成目标签名。登录管理员可直接设置转发目标；管理进程也能使用签名密钥，务必保护管理机和管理员会话。旧版单独的签名服务不再需要。升级不会批量启用之前未使用的目标，旧未签名记录会在首次明确保存启用的转发时处理。入口仍校验签名、目标与本机策略。
+
+先加密备份配置与密钥，暂停其他写库操作，安排短暂管理端维护窗口。管理机 root Bash 执行：
 
 ```bash
 (
-  set -eu
+  set -euo pipefail
   umask 077
-  cd /root
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.3
-  dir=$(mktemp -d)
-  curl -fsSL --retry 3 "$url/upgrade-server.sh" -o "$dir/upgrade-server.sh"
-  curl -fsSL --retry 3 "$url/SHA256SUMS" -o "$dir/SHA256SUMS"
-  (cd "$dir" && awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -)
-  install -m 0700 "$dir/upgrade-server.sh" /root/astelo-upgrade-beta3.sh
+  cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.4
+  curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
+  curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
+  awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
+  bash upgrade-server.sh
 )
 ```
 
-校验成功后，以下命令**二选一**：
+脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。不会覆盖已有配置、数据库、密钥、反代或入口。若新版启动或验证失败，会尝试恢复原程序、页面、服务单元和原签名服务状态，不会回写旧数据库。
 
-- 保留默认命令行审核：`bash /root/astelo-upgrade-beta3.sh`。
-- 需要在网页确认落地：先阅读[在线签名的权限与风险](panel-approval.md)，再执行 `bash /root/astelo-upgrade-beta3.sh --enable-panel-approval`。该选项会单独安装并启用签名服务，要求支持 systemd 凭据且原签名私钥位于默认路径。网页管理员能确认目标，不再强制每次通过 SSH 复核。
-
-脚本按架构下载并校验发布包。停服后在 `/opt/astelo/.upgrade.*/backup` 保留原程序、页面、配置、服务单元、SQLite 主库及存在的 WAL；不会替换已有配置、数据库、密钥、反代或入口。请妥善保管含敏感信息的备份。管理服务验证失败会尝试恢复旧程序和页面并重新启动，不会自动回写旧库。若只有可选签名服务失败，管理端保留已验证的新版本，请检查脚本提示和服务日志。
-
-成功后在浏览器强制刷新，核对原账号、入口与规则，检查域名下的 `/readyz` 返回 200。使用 `/opt/astelo/astelo-server --version` 核对版本，使用 `systemctl is-active astelo-signer` 核对是否启用网页审核。回滚已启用网页审核的管理端前，先按[网页审核说明](panel-approval.md)停用签名服务。
+升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。旧入口无需升级或重装。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
 
 ### 手动备份与升级
 
-业务 JSON 导出不含签名、登录信息、Agent 凭据和测量历史。只可向空配置恢复，恢复后重新审核。完整备份需安装 sqlite3 并加密保存以下文件，切勿只复制运行中的数据库主文件。
+业务 JSON 导出不含签名、登录信息、Agent 凭据和测量历史。只可向空配置恢复。完整备份需安装 sqlite3 并加密保存以下文件，切勿只复制运行中的数据库主文件。
 
 ```bash
 install -d -m 0700 -o astelo -g astelo /var/lib/astelo/backups
@@ -260,6 +245,6 @@ runuser -u astelo -- sqlite3 "$BACKUP" 'PRAGMA integrity_check; PRAGMA foreign_k
 
 预期只有 ok。另行加密备份 `/root/astelo-secrets/approval.key`、`public.key` 和 `/etc/astelo/server.json`。
 
-- **升级**　核对新版本迁移说明和协议兼容性，先备份。保留旧程序、dist、配置和服务单元。在维护窗口停止对应服务，先更新管理机的程序与整个 dist，再逐台更新入口。核对配置后执行 check-config，必要时以 astelo 身份执行 migrate。若 unit 变化执行 systemctl daemon-reload。启动后检查版本、健康端点、回执和实际连接。不要覆盖 token、状态目录或重复签发凭据。
-- **回退**　兼容时停服务并换回旧程序及配套静态文件。数据库不兼容时先隔离入口与管理端，保留故障库，在独立目录恢复并验证备份，核对所有已应用版本。禁止用旧库自动覆盖正在运行的高版本入口。
+- **升级**　核对新版本迁移说明和协议兼容性，先备份。保留旧程序、dist、配置和服务单元。在维护窗口停止对应服务，本版管理机须同时更新程序、整个 dist 和 `deploy/systemd/astelo-server.service`，保留必要的本机配置并核对 LoadCredential 路径。旧版独立的 `astelo-signer.service` 要先停用并备份，不要套用到新版。核对配置后执行 check-config，必要时以 astelo 身份执行 migrate。若 unit 变化执行 systemctl daemon-reload。启动后检查版本、健康端点、回执和实际连接。不要覆盖 token、状态目录或重复签发凭据。
+- **回退**　兼容时停服务并换回旧程序、配套静态文件和原服务单元，再执行 `systemctl daemon-reload`，按原状态启动。数据库不兼容时先隔离入口与管理端，保留故障库，在独立目录恢复并验证备份，核对所有已应用版本。禁止用旧库自动覆盖正在运行的高版本入口。
 - **换机**　先停用规则并确认空快照，停止旧入口并禁用自启。管理机执行 `runuser -u astelo -- /opt/astelo/astelo-server agent revoke LINE-01`。验证旧机器已隔离后再用同一命令将 revoke 换为 confirm-retired，随后重新 issue，使用全新状态目录。令牌泄露时先撤销再隔离。撤销只阻止后续管理同步。

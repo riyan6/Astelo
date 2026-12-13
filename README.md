@@ -17,26 +17,26 @@
 - 每台入口运行一个 Agent，可独立配置多个端口。管理服务不经过业务流量，落地端无需安装 Astelo。
 - 平滑切换只影响新连接。强制切换会断开对应规则的已有连接，客户端需要自行重连。
 - 按地区筛选，按兼容组限制落地选择。兼容关系由管理员核对，平台不保存业务协议密钥。
-- 管理机默认通过命令行集中审核并签名目标地址，也可显式启用[网页审核](docs/panel-approval.md)。入口用公钥验证。页面区分期望配置、上次确认结果和离线状态。
+- 保存 TCP 落地后，在转发页选择同组落地即可使用，不需要二次确认或配置模式。入口继续验证管理机签名。页面区分期望配置、上次确认结果和离线状态。
 - 入口实测 TCP 建连耗时，按 1 小时、24 小时和 7 天查看趋势。TCP 连接失败率与网络丢包率含义不同。
 
 ## 升级已有管理机
 
-默认安装的 beta.1 / beta.2 请使用[管理端升级脚本](docs/deployment.md#upgrade-server)，不要重跑安装、初始化或签发命令。升级保留现有账号和配置，默认仍使用命令行审核，不会安装或重启入口 Agent。
+默认安装的 beta.1 至 beta.3 请使用[管理端升级脚本](docs/deployment.md#upgrade-server)，不要重跑安装、初始化或签发命令。升级保留现有账号和配置，不会安装或重启入口 Agent。
 
 ## 一键安装
 
-Linux + systemd，以 root 身份在每台机器执行。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。
+Linux + systemd（管理端需 247+），以 root 身份在每台机器执行。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。管理服务使用 systemd 提供的密钥签名，请保留原始密钥并保护好管理机和管理员账号。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.3/install.sh -o /root/install.sh && bash /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.4/install.sh -o /root/install.sh && bash /root/install.sh
 ```
 
 1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
 2. 在网页添加入口，按真实线路编号执行 `bash /root/install.sh issue LINE-01`。将生成的 `/root/astelo-secrets/LINE-01.binding.json` 安全传到入口机的 `/root/binding.json`，权限设为 600。
-3. **入口机选 2**。确认网卡地址、允许监听的端口和禁止访问的管理机及其他入口 IP。在管理机审核落地，再启用转发。落地无需安装。
+3. **入口机选 2**。确认网卡地址、允许监听的端口和禁止访问的管理机及其他入口 IP。在网页保存落地并创建转发。落地无需安装。
 
-[AI 无人值守参数、集中审核与回退](docs/deployment.md)。测试时先用空闲端口，保留原转发程序。
+[AI 无人值守参数、升级与回退](docs/deployment.md)。测试时先用空闲端口，保留原转发程序。
 
 ## 从源码构建
 
@@ -50,7 +50,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.3` 可生成双架构归档和 SHA-256 清单。推送版本标签或将对应的 `release/v*` 分支推进至当前 `main` 后，[发布工作流](.github/workflows/release.yml) 在 Linux 上测试、打包并发布附件，含预发布后缀的标签标记为 Pre-release。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.4` 可生成双架构归档和 SHA-256 清单。推送版本标签或将对应的 `release/v*` 分支推进至当前 `main` 后，[发布工作流](.github/workflows/release.yml) 在 Linux 上测试、打包并发布附件，含预发布后缀的标签标记为 Pre-release。
 
 ## 开发资料
 
