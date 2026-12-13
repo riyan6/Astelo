@@ -28,13 +28,14 @@ printf '[Service]\nEnvironment=SSL_CERT_FILE=/opt/astelo/local.crt\n' > /etc/sys
 python3 - <<'PY' &
 import http.client, http.server, ssl
 class Proxy(http.server.BaseHTTPRequestHandler):
-    def do_POST(self):
+    def forward(self):
         c = http.client.HTTPConnection('127.0.0.1', 8080)
-        c.request('POST', self.path, self.rfile.read(int(self.headers['Content-Length'])), dict(self.headers))
+        c.request(self.command, self.path, self.rfile.read(int(self.headers.get('Content-Length',0))), dict(self.headers))
         r = c.getresponse()
         self.send_response(r.status)
         self.end_headers()
         self.wfile.write(r.read())
+    do_POST = do_GET = forward
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain('/opt/astelo/local.crt','/root/local.key')
 srv = http.server.HTTPServer(('127.0.0.1',18443),Proxy)
@@ -106,6 +107,23 @@ else:
     assert {r["exitId"] for r in network()["rules"] if r["lineId"] == line and r["enabled"]} == {old,new}
 PYTEST
 }
+# Type=simple reports started before exec and privilege dropping have finished.
+check_agent() {
+  local expected=$1 actual
+  for i in {1..10}; do
+    agent_pid=$(systemctl show -p MainPID --value astelo-agent)
+    if [[ $(readlink "/proc/$agent_pid/exe" || true) == /opt/astelo/astelo-agent ]]; then
+      actual=$(awk '/^CapEff:/ {print $2}' "/proc/$agent_pid/status")
+      echo "Running Agent pid=$agent_pid CapEff=$actual expected=$expected"
+      test "$(awk '/^Uid:/ {print $3}' "/proc/$agent_pid/status")" = "$(id -u astelo-agent)"
+      [[ $actual == "$expected" ]]
+      return
+    fi
+    sleep 1
+  done
+  echo 'Agent did not finish starting' >&2
+  exit 1
+}
 wait_port() {
   for i in {1..35}; do
     if ss -H -ltnp "sport = :$1" | grep -F "127.0.0.1:$1 " | grep -q "pid=$2,"; then return; fi
@@ -161,8 +179,7 @@ for fixture in 1 2 3 3signer 4; do
     systemctl stop astelo-agent
     install -m 0755 "$dir/astelo-agent" /opt/astelo/astelo-agent
     systemctl start astelo-agent
-    agent_pid=$(systemctl show -p MainPID --value astelo-agent)
-    grep -Eq '^CapEff:[[:space:]]*0+$' "/proc/$agent_pid/status"
+    check_agent 0000000000000000
     systemctl reset-failed astelo-server
   fi
   bash upgrade-server.sh
@@ -190,9 +207,7 @@ bash install.sh issue L2
 args=(agent --yes --bundle /root/astelo-secrets/L2.binding.json --listen-ip 127.0.0.1 --deny-ips 127.0.0.1)
 if bash install.sh "${args[@]}" --ports 981-983; then exit 1; fi
 bash install.sh "${args[@]}" --ports 981
-agent_pid=$(systemctl show -p MainPID --value astelo-agent)
-test "$(stat -c %U /proc/"$agent_pid")" = astelo-agent
-grep -Eq '^CapEff:[[:space:]]*0*400$' "/proc/$agent_pid/status"
+check_agent 0000000000000400
 wait_port 981 "$agent_pid"
 test -z "$(ss -H -ltn 'sport = :34403')"
 echo "Verified fresh low port, legacy Agent high port and schema rollback"
