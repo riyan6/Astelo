@@ -1,0 +1,281 @@
+package server
+
+import (
+	"astral/internal/protocol"
+	"database/sql"
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+)
+
+type Asset struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Region   string `json:"region"`
+	Provider string `json:"provider"`
+	Host     string `json:"host"`
+	Expires  string `json:"expires"`
+	Remark   string `json:"remark"`
+}
+type Line struct {
+	Asset
+	Type string `json:"type"`
+}
+type Exit struct {
+	Asset
+	Port     int    `json:"port"`
+	Protocol string `json:"protocol"`
+	IPType   string `json:"ipType"`
+	Group    string `json:"compatGroup"`
+}
+type Rule struct {
+	ID      string `json:"id"`
+	Line    string `json:"lineId"`
+	Exit    string `json:"exitId"`
+	Port    int    `json:"port"`
+	Enabled *bool  `json:"enabled"`
+	Remark  string `json:"remark"`
+	Group   string `json:"compatGroup"`
+}
+type Backup struct {
+	Schema int    `json:"schemaVersion"`
+	Lines  []Line `json:"lines"`
+	Exits  []Exit `json:"exits"`
+	Rules  []Rule `json:"rules"`
+}
+
+func (t tx) revision() int64 {
+	var v int64
+	t.scan("select revision from config_meta", nil, &v)
+	return v
+}
+func (t tx) backup() Backup {
+	b := Backup{2, []Line{}, []Exit{}, []Rule{}}
+	t.each("select id,name,region,provider,host,expires,remark,type from lines order by rowid", nil, func(r *sql.Rows) {
+		var l Line
+		check(r.Scan(&l.ID, &l.Name, &l.Region, &l.Provider, &l.Host, &l.Expires, &l.Remark, &l.Type))
+		b.Lines = append(b.Lines, l)
+	})
+	t.each("select id,name,region,provider,host,expires,remark,port,protocol,ip_type,compat_group from exits order by rowid", nil, func(r *sql.Rows) {
+		var x Exit
+		check(r.Scan(&x.ID, &x.Name, &x.Region, &x.Provider, &x.Host, &x.Expires, &x.Remark, &x.Port, &x.Protocol, &x.IPType, &x.Group))
+		b.Exits = append(b.Exits, x)
+	})
+	t.each("select id,line_id,exit_id,port,enabled,remark,compat_group from rules order by rowid", nil, func(r *sql.Rows) {
+		var a Rule
+		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group))
+		b.Rules = append(b.Rules, a)
+	})
+	return b
+}
+func (t tx) network() M {
+	b := t.backup()
+	lines, exits, states := []any{}, []any{}, []M{}
+	for _, x := range b.Exits {
+		var approved bool
+		var rev int64
+		t.scan("select signature<>'',endpoint_rev from exits where id=?", []any{x.ID}, &approved, &rev)
+		exits = append(exits, struct {
+			Exit
+			Approved bool  `json:"approved"`
+			Rev      int64 `json:"endpointRev"`
+		}{x, approved, rev})
+	}
+	for _, l := range b.Lines {
+		var uid, runtime, code, issues string
+		var rev int64
+		var last, applied, failed *int64
+		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]') from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues)
+		retiring := t.scan("select 1 from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, new(int))
+		if retiring {
+			t.scan("select applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &applied)
+		}
+		agent := "未安装"
+		if last != nil {
+			agent = "离线"
+			if now()-*last <= 15000 {
+				agent = "在线"
+			}
+		}
+		lines = append(lines, struct {
+			Line
+			Agent string `json:"agent"`
+		}{l, agent})
+		var op *string
+		var delivery string
+		t.scan("select operation_id,state from deliveries where line_uid=? and rev=?", []any{uid, rev}, &op, &delivery)
+		var listeners []protocol.Route
+		if applied != nil {
+			raw, _ := t.snapshot(uid, *applied)
+			listeners = routesOf(raw)
+			for i := range listeners {
+				listeners[i].Signature = ""
+			}
+		}
+		sync := "pending"
+		switch {
+		case failed != nil:
+			sync = "failed"
+		case applied != nil && *applied == rev && runtime == "ready":
+			sync = "applied"
+		case delivery == "applying":
+			sync = "applying"
+		}
+		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "appliedListeners": listeners})
+	}
+	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
+}
+func (t tx) operation(id string) M {
+	var rev int64
+	if !t.scan("select config_rev from operations where id=?", []any{id}, &rev) {
+		fail(404, "NOT_FOUND", "操作不存在")
+	}
+	items := []M{}
+	state := "saved"
+	pending := false
+	t.each("select line_id,rev,state,error_code from deliveries where operation_id=?", []any{id}, func(r *sql.Rows) {
+		var line, s string
+		var code *string
+		var v int64
+		check(r.Scan(&line, &v, &s, &code))
+		if len(items) == 0 {
+			state = s
+		} else if state != s {
+			state = "partial"
+		}
+		if s == "pending" || s == "applying" {
+			pending = true
+		}
+		items = append(items, M{"lineId": line, "revision": v, "state": s, "errorCode": code})
+	})
+	if pending && state != "applying" {
+		state = "pending"
+	}
+	return M{"operationId": id, "revision": rev, "deliveries": items, "state": state}
+}
+
+// 小规模逐线路比较有序快照，未变化的线路不发版。强制切换代次随快照跨越离线中间版本。
+func publish(t tx, action, detail, retry string) M {
+	id := random(18)
+	t.exec("insert into operations values(?,?,?,?,?)", id, t.revision(), action, detail, now())
+	t.audit(action, detail, id)
+	for _, l := range t.backup().Lines {
+		var uid string
+		var rev int64
+		t.scan("select uid,desired_rev from lines where id=?", []any{l.ID}, &uid, &rev)
+		routes := []protocol.Route{}
+		t.each(`select r.id,r.port,r.epoch,x.uid,x.id,x.endpoint_rev,x.host,x.port,x.signature from rules r join exits x on x.id=r.exit_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
+			var a protocol.Route
+			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature))
+			routes = append(routes, a)
+		})
+		raw, _ := t.snapshot(uid, rev)
+		if uid != retry && slices.Equal(routes, routesOf(raw)) {
+			continue
+		}
+		rev++
+		payload := encode(protocol.Snapshot{Schema: 1, Line: uid, Rev: rev, Routes: routes})
+		require(len(payload) <= 1<<20 && len(routes) <= 256, "线路快照超限")
+		t.exec("update lines set desired_rev=? where uid=?", rev, uid)
+		t.exec("insert into snapshots values(?,?,?,?,?)", uid, rev, payload, protocol.Hash(payload), now())
+		t.supersede(uid)
+		t.exec("insert into deliveries(operation_id,line_uid,line_id,rev,state,updated_at) values(?,?,?,?,'pending',?)", id, uid, l.ID, rev, now())
+		t.exec("update agents set failed_rev=null,error_code=null where line_uid=?", uid)
+	}
+	return t.operation(id)
+}
+func clean(s string, n int) string {
+	s = strings.TrimSpace(s)
+	require(len([]rune(s)) <= n && strings.IndexFunc(s, unicode.IsControl) < 0, "文本过长或含控制字符")
+	return s
+}
+func (a *Asset) validate() {
+	a.Host = protocol.Host(a.Host)
+	a.Name = clean(a.Name, 100)
+	a.Provider = clean(a.Provider, 100)
+	a.Remark = clean(a.Remark, 500)
+	require(a.Host != "" && a.Name != "" && protocol.ID.MatchString(a.ID), "编号、名称或主机无效")
+	require(slices.Contains(strings.Fields("中国大陆 中国香港 中国台湾 日本 新加坡 韩国 美国 英国 德国 澳大利亚 加拿大 法国 荷兰"), a.Region), "地区无效")
+	if a.Expires != "" {
+		_, e := time.Parse("2006-01-02", a.Expires)
+		require(e == nil, "到期日期无效")
+	}
+}
+func (t tx) addLine(l Line) {
+	l.validate()
+	l.Type = clean(l.Type, 100)
+	uid := random(18)
+	t.exec("insert into lines(id,uid,name,region,provider,host,type,expires,remark) values(?,?,?,?,?,?,?,?,?)", l.ID, uid, l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark)
+	b := encode(protocol.Snapshot{Schema: 1, Line: uid, Routes: []protocol.Route{}})
+	t.exec("insert into snapshots values(?,0,?,?,?)", uid, b, protocol.Hash(b), now())
+}
+func (x *Exit) validateExit() {
+	x.validate()
+	x.IPType = clean(x.IPType, 100)
+	x.Group = strings.ToLower(strings.TrimSpace(x.Group))
+	require(x.Port > 0 && x.Port <= 65535 && (x.Protocol == "TCP" || x.Protocol == "UDP"), "端口或协议无效")
+	if x.Protocol == "TCP" && !protocol.ID.MatchString(x.Group) {
+		fail(422, "COMPAT_GROUP_REQUIRED", x.ID+" 请填写兼容分组")
+	}
+	if x.Protocol == "UDP" {
+		x.Group = ""
+	}
+}
+func (t tx) addExit(x Exit) {
+	x.validateExit()
+	t.exec("insert into exits(id,uid,name,region,provider,host,port,protocol,ip_type,expires,remark,compat_group) values(?,?,?,?,?,?,?,?,?,?,?,?)", x.ID, random(18), x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group)
+}
+
+// ACK 丢失时，在最后确认版本和最新版本之间的任何监听都可能仍在接收连接。
+func (t tx) reserved(conflict func(line, host string, r protocol.Route) bool) {
+	t.each(`select l.id,l.host,s.rev,s.payload from lines l join snapshots s on s.line_uid=l.uid left join agents a on a.line_uid=l.uid left join retired_bindings b on b.line_uid=l.uid and b.confirmed_at is null where (a.binding_id is not null or b.binding_id is not null) and s.rev>=coalesce(a.applied_rev,b.applied_rev,0)`, nil, func(row *sql.Rows) {
+		var line, host string
+		var rev int64
+		var b []byte
+		check(row.Scan(&line, &host, &rev, &b))
+		for _, r := range routesOf(b) {
+			if conflict(line, host, r) {
+				fail(409, "DRAIN_REQUIRED", fmt.Sprintf("%s :%d v%d 尚未确认撤下", line, r.Listen, rev))
+			}
+		}
+	})
+}
+func (t tx) rule(a Rule, old *Rule, force, restore bool) {
+	require(protocol.ID.MatchString(a.ID) && a.Enabled != nil && a.Port > 0 && a.Port <= 65535, "规则编号、启用状态或端口无效")
+	a.Remark = clean(a.Remark, 500)
+	a.Group = strings.ToLower(strings.TrimSpace(a.Group))
+	var host, group, proto, sig string
+	require(t.scan("select id,host from lines where id=?", []any{a.Line}, &a.Line, &host) && t.scan("select id,compat_group,protocol,signature from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig), "线路或落地不存在")
+	if proto != "TCP" {
+		fail(422, "UNSUPPORTED_PROTOCOL", "仅支持 TCP")
+	}
+	if group != a.Group {
+		fail(422, "COMPAT_GROUP_MISMATCH", "落地与规则兼容分组不一致")
+	}
+	if !restore && sig == "" && (*a.Enabled || old == nil || old.Exit != a.Exit) {
+		fail(409, "TARGET_DENIED", "请先集中审核落地")
+	}
+	moving := old != nil && (old.Line != a.Line || old.Group != a.Group)
+	if moving && (*old.Enabled || *a.Enabled) {
+		fail(409, "DRAIN_REQUIRED", "请先停用并等待撤下确认")
+	}
+	t.reserved(func(line, h string, r protocol.Route) bool {
+		if strings.EqualFold(a.ID, r.Rule) {
+			return moving || old == nil || line != a.Line
+		}
+		return host == h && a.Port == r.Listen
+	})
+	if old == nil || old.Line != a.Line {
+		var n int
+		t.scan("select count(*) from rules where line_id=?", []any{a.Line}, &n)
+		require(n < 256, "规则数超限")
+	}
+	if old == nil {
+		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group) values(?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group)
+	} else {
+		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, force || (*old.Enabled && (!*a.Enabled || old.Port != a.Port)), a.ID)
+	}
+}

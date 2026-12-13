@@ -1,0 +1,81 @@
+name: Release Astelo
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - run: npm install --global pnpm@11.10.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm lint && pnpm build
+      - run: go test ./... && go test -race ./... && go vet ./...
+      - name: Build and verify Linux archives
+        run: |
+          bash -n deploy/install.sh
+          bash scripts/package.sh "$GITHUB_REF_NAME"
+          cd release
+          sha256sum -c SHA256SUMS
+          for arch in amd64 arm64; do
+            dir="astelo-$GITHUB_REF_NAME-linux-$arch"
+            tar xzf "$dir.tar.gz"
+            test -s "$dir/dist/index.html"
+            test -x "$dir/deploy/install.sh"
+            for role in server agent; do
+              go version -m "$dir/astelo-$role" | grep -F "GOARCH=$arch"
+              test -s "$dir/deploy/systemd/astelo-$role.service"
+            done
+          done
+          cd "astelo-$GITHUB_REF_NAME-linux-amd64"
+          test "$(./astelo-server --version)" = "$GITHUB_REF_NAME"
+          test "$(./astelo-agent --version)" = "$GITHUB_REF_NAME"
+          key=$(./astelo-server keygen "$RUNNER_TEMP/test.key")
+          jq --arg k "$key" '.publicKey=$k | .database="test.db"' deploy/examples/server.json > server.json
+          ./astelo-server --config server.json migrate
+          head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=' > agent.token
+          chmod 600 agent.token
+          jq --arg k "$key" '.publicKey=$k | .tokenFile="agent.token"' deploy/examples/agent.json > agent.json
+          ./astelo-agent --config agent.json check-config
+      - uses: actions/upload-artifact@v4
+        with:
+          name: packages
+          path: |
+            release/*.tar.gz
+            release/SHA256SUMS
+          if-no-files-found: error
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: packages
+          path: release
+      - name: Publish verified assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd release
+          sha256sum -c SHA256SUMS
+          flags=()
+          if [[ $GITHUB_REF_NAME == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
+            --title "Astelo $GITHUB_REF_NAME" --notes-file ../docs/release-notes.md \
+            *.tar.gz SHA256SUMS

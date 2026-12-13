@@ -1,0 +1,49 @@
+# 管理 API
+
+路由前缀 /api/v1。参阅 [OpenAPI](openapi.yaml) 和 [处理程序](../internal/server/http.go)。同源 HTTPS，UTF-8 JSON，时间为 UTC Unix 毫秒，日期为 YYYY-MM-DD。登录是唯一免会话管理接口。浏览器携带 Secure、HttpOnly、SameSite=Strict 的 __Host-astral Cookie，会话 12 小时。非 GET 验证 Origin，除登录外还需 X-CSRF-Token。普通请求 64 KiB，批量、恢复和备份 5 MiB。
+
+|接口|用途|
+|---|---|
+|POST /auth/login，GET /auth/me，POST /auth/logout|登录返回 email、csrfToken、expiresAt，注销返回 204|
+|GET /network|revision、lines、exits、rules、lineStates 的一致视图|
+|POST /lines、/exits、/rules|新增完整对象，id 由调用者生成|
+|PUT 或 DELETE /lines/{id}、/exits/{id}、/rules/{id}|全量替换可写字段或删除，删除无正文|
+|POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
+|POST /rules/{id}/switch|exitId 和可选 mode，默认 smooth，force 断开该规则的旧会话|
+|POST /rules/{id}/enabled|enabled 必填布尔|
+|POST /lines/{id}/retry|failedRev 必须是当前失败版本，生成新版本|
+|GET /operations/{id}|查询操作及每条线路的分发结果|
+|GET /logs|可选 beforeId、limit、action、q，按 ID 倒序，每次最多 200 条|
+|GET /backup|schemaVersion 2、lines、exits、rules，仅业务字段|
+|POST /restore/validate、POST /restore|仅空配置允许，预检回滚，正式恢复重做校验|
+|GET /latency/matrix|可选 lineId，返回 items、serverTime、revision|
+|GET /latency/history|lineId、exitId、range 必填，范围 1h、24h、7d|
+|POST /latency/refresh，GET /latency/refresh/{id}|空对象刷新全部，也可指定 lineId，任务有效期 60 秒|
+
+## 写入约定
+
+新增、修改、删除、切换、启停、重试、导入和正式恢复使用下列请求头。If-Match 为打开编辑器时的全局配置版本，同一操作的网络重试复用键、路径和原始正文，24 小时内返回首次结果。412 后重新读取并核对，不能静默覆盖。
+
+```http
+POST /api/v1/rules/R1/switch HTTP/1.1
+Origin: https://panel.example.com
+Content-Type: application/json
+Cookie: __Host-astral=<session>
+X-CSRF-Token: <session-token>
+If-Match: "42"
+Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
+
+{"exitId":"EXIT-02","mode":"smooth"}
+```
+
+只修改目标。相同目标不产生新版本。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
+
+资产共有 id、name、region、host、provider、expires、remark。线路另有 type。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、approved、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+
+## 状态和测量
+
+lineStates 的 appliedListeners 为 null 表示尚未确认，空数组表示确认无监听。每条监听自身包含确认时的 host 和 targetPort。runtime 为 unknown、degraded 或 ready。离线时 lastSeen 和历史快照仍可显示。retirementPending 表示需要确认旧机隔离。
+
+历史返回 summary 和 points。1h 为 60 个分钟桶，24h 为 96 个 15 分钟桶，7d 为 84 个 120 分钟桶。抖动为相邻成功值绝对差的平均。失败率分子为 timeout、refused、unreachable，分母加上 ok。dns_error、blocked、local_error 排除，缺测不补值。0 是真实结果。手动刷新只更新最新值，管理端不拨号。
+
+错误体含 code、message、requestId。典型状态包括 400 格式错误、401 未登录、403 来源或 CSRF 错误、409 冲突或尚未撤下、412 版本变化、422 分组或业务校验失败、428 缺少写入前提、429 限频、503 数据库忙。

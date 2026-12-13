@@ -1,0 +1,13 @@
+{
+  "serverUrl": "https://panel.example.com",
+  "lineUid": "REPLACE_WITH_LINE_UID",
+  "bindingId": "REPLACE_WITH_BINDING_ID",
+  "tokenFile": "/etc/astelo-agent/agent.token",
+  "stateDir": "/var/lib/astelo-agent",
+  "publicKey": "REPLACE_WITH_KEYGEN_OUTPUT",
+  "listenIp": "192.0.2.10",
+  "allowedPorts": [[10000,10999]],
+  "denyIPs": ["192.0.2.1","192.0.2.11"],
+  "max": 1024,
+  "perPort": 512
+}

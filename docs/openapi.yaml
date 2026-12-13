@@ -1,0 +1,1248 @@
+---
+openapi: 3.0.3
+info:
+  title: Astelo
+  version: 0.1.0-beta.1
+servers:
+- url: "/api/v1"
+security:
+- session: []
+paths:
+  "/auth/login":
+    post:
+      summary: 登录
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Login"
+  "/auth/logout":
+    post:
+      summary: 注销
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '204':
+          description: 已注销
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Object"
+  "/auth/me":
+    get:
+      summary: 当前管理员
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Session"
+  "/network":
+    get:
+      summary: 配置和确认状态
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Network"
+  "/lines":
+    post:
+      summary: 新增 Line
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Line"
+  "/lines/{id}":
+    put:
+      summary: 编辑 Line
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Line"
+    delete:
+      summary: 删除 Line
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+  "/exits":
+    post:
+      summary: 新增 Exit
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Exit"
+  "/exits/{id}":
+    put:
+      summary: 编辑 Exit
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Exit"
+    delete:
+      summary: 删除 Exit
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+  "/rules":
+    post:
+      summary: 新增 Rule
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Rule"
+  "/rules/{id}":
+    put:
+      summary: 编辑 Rule
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Rule"
+    delete:
+      summary: 删除 Rule
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+  "/rules/{id}/switch":
+    post:
+      summary: Switch
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Switch"
+  "/rules/{id}/enabled":
+    post:
+      summary: Enable
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Enable"
+  "/lines/{id}/retry":
+    post:
+      summary: Retry
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Retry"
+  "/exits/import":
+    post:
+      summary: Import
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Import"
+  "/restore":
+    post:
+      summary: Backup
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Backup"
+  "/operations/{id}":
+    get:
+      summary: 操作结果
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+  "/logs":
+    get:
+      summary: 操作记录
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Object"
+      parameters:
+      - name: beforeId
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: action
+        in: query
+        required: false
+        schema:
+          type: string
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+  "/backup":
+    get:
+      summary: 导出
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Backup"
+  "/restore/validate":
+    post:
+      summary: 预检
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Object"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Object"
+  "/latency/matrix":
+    get:
+      summary: 最新 TCP 延迟
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Matrix"
+      parameters:
+      - name: lineId
+        in: query
+        required: false
+        schema:
+          type: string
+  "/latency/history":
+    get:
+      summary: 历史统计
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/History"
+      parameters:
+      - name: lineId
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: exitId
+        in: query
+        required: true
+        schema:
+          type: string
+      - name: range
+        in: query
+        required: true
+        schema:
+          type: string
+          enum:
+          - 1h
+          - 24h
+          - 7d
+  "/latency/refresh":
+    post:
+      summary: 创建刷新任务
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Job"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Refresh"
+  "/latency/refresh/{id}":
+    get:
+      summary: 刷新结果
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Object"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+components:
+  securitySchemes:
+    session:
+      type: apiKey
+      in: cookie
+      name: __Host-astral
+  schemas:
+    Line:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        host:
+          type: string
+        region:
+          type: string
+        provider:
+          type: string
+        remark:
+          type: string
+        expires:
+          type: string
+        type:
+          type: string
+      required:
+      - id
+      - name
+      - host
+      - region
+    Exit:
+      type: object
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        host:
+          type: string
+        region:
+          type: string
+        provider:
+          type: string
+        remark:
+          type: string
+        expires:
+          type: string
+        ipType:
+          type: string
+        compatGroup:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        protocol:
+          enum:
+          - TCP
+          - UDP
+          type: string
+      required:
+      - name
+      - host
+      - region
+      - port
+      - protocol
+    Rule:
+      type: object
+      properties:
+        id:
+          type: string
+        lineId:
+          type: string
+        exitId:
+          type: string
+        remark:
+          type: string
+        compatGroup:
+          type: string
+        port:
+          type: integer
+          minimum: 1
+          maximum: 65535
+        enabled:
+          type: boolean
+      required:
+      - id
+      - lineId
+      - exitId
+      - port
+      - enabled
+      - compatGroup
+    Backup:
+      type: object
+      properties:
+        schemaVersion:
+          type: integer
+          enum:
+          - 2
+        lines:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Line"
+        exits:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Exit"
+        rules:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Rule"
+      required:
+      - schemaVersion
+      - lines
+      - exits
+      - rules
+    Login:
+      type: object
+      properties:
+        email:
+          type: string
+        password:
+          type: string
+      required:
+      - email
+      - password
+    Session:
+      type: object
+      properties:
+        email:
+          type: string
+        csrfToken:
+          type: string
+        expiresAt:
+          type: integer
+    Switch:
+      type: object
+      properties:
+        exitId:
+          type: string
+        mode:
+          type: string
+          enum:
+          - smooth
+          - force
+          default: smooth
+      required:
+      - exitId
+    Enable:
+      type: object
+      properties:
+        enabled:
+          type: boolean
+      required:
+      - enabled
+    Retry:
+      type: object
+      properties:
+        failedRev:
+          type: integer
+      required:
+      - failedRev
+    Import:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Exit"
+          minItems: 1
+          maxItems: 500
+      required:
+      - items
+    Refresh:
+      type: object
+      properties:
+        lineId:
+          type: string
+    Job:
+      type: object
+      properties:
+        jobId:
+          type: string
+        expiresAt:
+          type: integer
+    Error:
+      type: object
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        requestId:
+          type: string
+    Delivery:
+      type: object
+      properties:
+        lineId:
+          type: string
+        state:
+          type: string
+        revision:
+          type: integer
+        errorCode:
+          type: string
+          nullable: true
+    Operation:
+      type: object
+      properties:
+        state:
+          type: string
+        revision:
+          type: integer
+        operationId:
+          type: string
+          nullable: true
+        deliveries:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Delivery"
+    Network:
+      type: object
+      properties:
+        revision:
+          type: integer
+        lines:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Line"
+        exits:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Exit"
+        rules:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Rule"
+        lineStates:
+          type: array
+          items:
+            "$ref": "#/components/schemas/LineState"
+    LineState:
+      type: object
+      properties:
+        lineId:
+          type: string
+        runtime:
+          type: string
+        sync:
+          type: string
+        errorCode:
+          type: string
+        desiredRev:
+          type: integer
+        appliedRev:
+          type: integer
+          nullable: true
+        appliedListeners:
+          type: array
+          nullable: true
+          items:
+            type: object
+            properties:
+              ruleId:
+                type: string
+              exitId:
+                type: string
+              host:
+                type: string
+              port:
+                type: integer
+                minimum: 1
+                maximum: 65535
+              targetPort:
+                type: integer
+                minimum: 1
+                maximum: 65535
+    Object:
+      type: object
+    History:
+      type: object
+      properties:
+        lineId:
+          type: string
+        exitId:
+          type: string
+        range:
+          type: string
+        stepMinutes:
+          type: integer
+        summary:
+          "$ref": "#/components/schemas/Object"
+        points:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Object"
+    Matrix:
+      type: object
+      properties:
+        items:
+          type: array
+          items:
+            "$ref": "#/components/schemas/Object"
+        revision:
+          type: integer
+        serverTime:
+          type: integer

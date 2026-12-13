@@ -1,0 +1,244 @@
+package agent
+
+import (
+	"astral/internal/protocol"
+	"astral/internal/server"
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func TestEndToEnd(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Chmod(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	s, e := server.Open(filepath.Join(dir, "db"))
+	must(e)
+	defer s.DB.Close()
+	pass := "test-only-secret"
+	must(s.Admin("test@example.org", pass, false))
+	s.Static = "../../dist"
+	ts := httptest.NewTLSServer(s.Handler())
+	defer ts.Close()
+	s.Origin = ts.URL
+	var cookie *http.Cookie
+	var csrf string
+	var revision int
+	var key int
+	call := func(method, path string, body any, expect int) server.M {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		req, e := http.NewRequest(method, ts.URL+"/api/v1/"+path, bytes.NewReader(b))
+		must(e)
+		req.Header.Set("Origin", ts.URL)
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("X-CSRF-Token", csrf)
+		req.Header.Set("If-Match", fmt.Sprintf("\"%d\"", revision))
+		key++
+		req.Header.Set("Idempotency-Key", fmt.Sprint(key))
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res, e := ts.Client().Do(req)
+		must(e)
+		defer res.Body.Close()
+		if len(res.Cookies()) > 0 {
+			cookie = res.Cookies()[0]
+		}
+		var out server.M
+		must(json.NewDecoder(res.Body).Decode(&out))
+		if res.StatusCode != expect {
+			t.Fatalf("%s %d %#v", path, res.StatusCode, out)
+		}
+		if v, ok := out["revision"].(float64); ok {
+			revision = int(v)
+		}
+		return out
+	}
+	call("GET", "network", nil, 401)
+	csrf = call("POST", "auth/login", server.M{"email": "test@example.org", "password": pass}, 200)["csrfToken"].(string)
+	call("POST", "lines", server.M{"id": "L", "name": "入口", "region": "日本", "host": "entry.example"}, 200)
+	listen := func() *net.TCPListener {
+		l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
+		must(e)
+		t.Cleanup(func() { l.Close() })
+		return l
+	}
+	port := func(l *net.TCPListener) int { return l.Addr().(*net.TCPAddr).Port }
+	for _, id := range []string{"A", "B", "C"} {
+		l := listen()
+		go func() {
+			for {
+				c, e := l.Accept()
+				if e != nil {
+					return
+				}
+				go func() {
+					defer c.Close()
+					scan := bufio.NewScanner(c)
+					for scan.Scan() {
+						io.WriteString(c, id+"|"+scan.Text()+"\n")
+					}
+				}()
+			}
+		}()
+		group := "g"
+		if id == "C" {
+			group = "other"
+		}
+		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "region": "日本", "port": port(l), "compatGroup": group}, 200)
+	}
+	pub, priv, e := ed25519.GenerateKey(rand.Reader)
+	must(e)
+	_, hash, e := s.Review(nil, "")
+	must(e)
+	_, _, e = s.Review(priv, hash)
+	must(e)
+	call("GET", "network", nil, 200)
+	binding, e := s.Binding("issue", "L")
+	must(e)
+	token := filepath.Join(dir, "token")
+	must(os.WriteFile(token, []byte(binding["token"].(string)), 0600))
+	cfg := Config{ServerURL: ts.URL, TokenFile: token, StateDir: dir, Line: binding["lineUid"].(string), Binding: binding["bindingId"].(string), Listen: "127.0.0.1", PublicKey: base64.RawStdEncoding.EncodeToString(pub), Ports: [][2]int{{1024, 65535}}}
+	start := func() func() {
+		a, e := New(cfg)
+		must(e)
+		a.client = ts.Client()
+		a.resolve = func(context.Context, protocol.Target) ([]netip.Addr, error) {
+			return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
+		}
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() { done <- a.Run(ctx) }()
+		return func() { cancel(); must(<-done) }
+	}
+	p, q := listen(), listen()
+	p.Close()
+	q.Close()
+	for i, l := range []*net.TCPListener{p, q} {
+		call("POST", "rules", server.M{"id": fmt.Sprint(i), "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "compatGroup": "g"}, 202)
+	}
+	stop := start()
+	wait := func() {
+		for i := 0; i < 100; i++ {
+			net := call("GET", "network", nil, 200)
+			st := net["lineStates"].([]any)[0].(map[string]any)
+			if st["sync"] == "applied" {
+				return
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		t.Fatal("not applied")
+	}
+	wait()
+	dial := func(l *net.TCPListener) net.Conn {
+		c, e := net.DialTimeout("tcp", l.Addr().String(), time.Second)
+		must(e)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	echo := func(c net.Conn, id string) {
+		t.Helper()
+		must(c.SetDeadline(time.Now().Add(2 * time.Second)))
+		_, e := io.WriteString(c, "ok\n")
+		must(e)
+		v, e := bufio.NewReader(c).ReadString('\n')
+		must(e)
+		if v != id+"|ok\n" {
+			t.Fatal(v)
+		}
+	}
+	c1, c2 := dial(p), dial(q)
+	echo(c1, "A")
+	echo(c2, "A")
+	call("POST", "rules/0/switch", server.M{"exitId": "C"}, 422)
+	call("POST", "rules/0/switch", server.M{"exitId": "B"}, 202)
+	wait()
+	c3 := dial(p)
+	echo(c1, "A")
+	echo(c2, "A")
+	echo(c3, "B")
+	call("POST", "rules/0/switch", server.M{"exitId": "A", "mode": "force"}, 202)
+	wait()
+	for _, c := range []net.Conn{c1, c3} {
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+			t.Fatal("force switch", err)
+		}
+	}
+	echo(c2, "A")
+	fresh := dial(p)
+	echo(fresh, "A")
+	fresh.Close()
+	job := call("POST", "latency/refresh", server.M{}, 202)
+	for i := 0; ; i++ {
+		if call("GET", "latency/refresh/"+job["jobId"].(string), nil, 200)["finished"] == true {
+			break
+		}
+		if i > 80 {
+			t.Fatal("refresh timeout")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if call("GET", "latency/matrix", nil, 200)["items"].([]any)[0].(map[string]any)["status"] != "ok" {
+		t.Fatal("no measurement")
+	}
+	if os.Getenv("ASTRAL_BROWSER_TEST") == "1" {
+		t.Log("isolated fixture", ts.URL, port(p), port(q))
+		time.Sleep(8 * time.Minute)
+	}
+	live := dial(p)
+	echo(live, "A")
+	call("POST", "rules/0/enabled", server.M{"enabled": false}, 202)
+	wait()
+	live.SetReadDeadline(time.Now().Add(time.Second))
+	if _, err := live.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+		t.Fatal("stop did not close", err)
+	}
+	if c, err := net.DialTimeout("tcp", p.Addr().String(), time.Second); err == nil {
+		c.Close()
+		t.Fatal("listener remains open")
+	}
+	echo(c2, "A")
+	call("POST", "rules/0/enabled", server.M{"enabled": true}, 202)
+	wait()
+	ts.Close()
+	echo(c2, "A")
+	c2.Close()
+	// 关闭客户端后恢复已提交版本，管理端仍不可用。
+	stop()
+	stop = start()
+	var c4 net.Conn
+	for i := 0; i < 50; i++ {
+		c4, e = net.DialTimeout("tcp", p.Addr().String(), time.Second)
+		if e == nil {
+			break
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	must(e)
+	echo(c4, "A")
+	c4.Close()
+	stop()
+}

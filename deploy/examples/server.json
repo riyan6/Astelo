@@ -1,0 +1,8 @@
+{
+  "listen": "127.0.0.1:8080",
+  "publicOrigin": "https://panel.example.com",
+  "database": "/var/lib/astelo/server.db",
+  "staticDir": "/opt/astelo/dist",
+  "publicKey": "REPLACE_WITH_KEYGEN_OUTPUT",
+  "measurementEnabled": true
+}

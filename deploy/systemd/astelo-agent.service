@@ -1,0 +1,25 @@
+[Unit]
+Description=Astelo agent
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=astelo-agent
+Group=astelo-agent
+StateDirectory=astelo-agent
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/opt/astelo/astelo-agent --config /etc/astelo-agent/config.json check-config
+ExecStart=/opt/astelo/astelo-agent --config /etc/astelo-agent/config.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+LimitNOFILE=32768
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target

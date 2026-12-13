@@ -1,0 +1,327 @@
+import { useSyncExternalStore } from "react"
+import { z } from "zod"
+
+export const regions = [
+  "中国大陆",
+  "中国香港",
+  "中国台湾",
+  "日本",
+  "新加坡",
+  "韩国",
+  "美国",
+  "英国",
+  "德国",
+  "澳大利亚",
+  "加拿大",
+  "法国",
+  "荷兰",
+]
+
+export function validateHost(host: string) {
+  if (typeof host !== "string" || !host || host.length > 253) return false
+  if (host.includes(":")) return z.ipv6().safeParse(host).success
+  if (/^[\d.]+$/.test(host)) return z.ipv4().safeParse(host).success
+  return host.split(".").every((label) => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(label))
+}
+
+export function endpoint(host: string, port: number) {
+  return host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`
+}
+
+export function newId() {
+  return crypto.randomUUID?.() ?? crypto.getRandomValues(new Uint32Array(4)).join("-")
+}
+
+import { toast } from "sonner"
+import { loadMatrix, clearLatency } from "./latency"
+
+type Asset = {
+  id: string
+  name: string
+  host: string
+  region: string
+  provider: string
+  remark: string
+  expires: string
+}
+export type Line = Asset & { type: string; agent: string }
+export type ExitNode = Asset & {
+  port: number
+  protocol: "TCP" | "UDP"
+  ipType: string
+  compatGroup: string
+  approved?: boolean
+  endpointRev?: number
+}
+export type ForwardRule = {
+  id: string
+  lineId: string
+  exitId: string
+  port: number
+  enabled: boolean
+  remark: string
+  compatGroup: string
+}
+type Listener = {
+  endpointRev: number
+  ruleId: string
+  port: number
+  exitId: string
+  host: string
+  targetPort: number
+}
+export type LineState = {
+  lineId: string
+  runtime: string
+  sync: string
+  appliedListeners: Listener[] | null
+  desiredRev: number
+  appliedRev: number | null
+  failedRev: number | null
+  errorCode: string
+  operationId: string | null
+  issues: number[] | null
+  retirementPending: boolean
+  lastSeen: number | null
+}
+type Network = {
+  revision: number
+  lines: Line[]
+  exits: ExitNode[]
+  rules: ForwardRule[]
+  lineStates: LineState[]
+}
+type View = Network & { email: string; loaded: boolean; storageError: string; busy: boolean }
+type Operation = {
+  state: string
+  operationId: string | null
+  deliveries: { lineId: string; state: string; errorCode: string | null }[]
+}
+const empty: View = {
+  revision: 0,
+  lines: [],
+  exits: [],
+  rules: [],
+  lineStates: [],
+  email: "",
+  loaded: false,
+  storageError: "",
+  busy: false,
+}
+let view = empty,
+  csrf = "",
+  sequence = 0,
+  session = 0,
+  lastSuccess = ""
+const listeners = new Set<() => void>()
+function update(patch: Partial<View>) {
+  view = { ...view, ...patch }
+  listeners.forEach((fn) => fn())
+}
+function subscribe(fn: () => void) {
+  listeners.add(fn)
+  return () => {
+    listeners.delete(fn)
+  }
+}
+function clear() {
+  session++
+  sequence++
+  csrf = ""
+  lastSuccess = ""
+  clearLatency()
+  update(empty)
+}
+export async function api<T>(
+  path: string,
+  method = "GET",
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<T> {
+  const generation = session
+  const response = await fetch("/api/v1/" + path, {
+    method,
+    cache: "no-store",
+    signal: AbortSignal.timeout(15000),
+    headers: { "Content-Type": "application/json", "X-CSRF-Token": csrf, ...headers },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  })
+  const data = response.status === 204 ? null : await response.json()
+  if (generation !== session) throw Error("会话已更改")
+  if (response.status === 401 && path !== "auth/login") {
+    clear()
+    window.location.replace("/login")
+  }
+  if (!response.ok) {
+    if (response.status === 412) void reload()
+    throw Error(data?.message || "请求失败 " + response.status)
+  }
+  return data as T
+}
+export async function login(email: string, password: string) {
+  clear()
+  const result = await api<{ csrfToken: string }>("auth/login", "POST", { email, password })
+  csrf = result.csrfToken
+}
+export async function logout() {
+  await api("auth/logout", "POST", {})
+  clear()
+}
+export function startNetwork() {
+  let alive = true,
+    timer = 0
+  const tick = async () => {
+    window.clearTimeout(timer)
+    if (!alive || document.hidden) return
+    try {
+      if (!csrf || !view.email) {
+        const user = await api<{ email: string; csrfToken: string }>("auth/me")
+        if (!alive) return
+        csrf = user.csrfToken
+        update({ email: user.email })
+      }
+      await reload()
+    } catch (e) {
+      if (alive) update({ storageError: String(e) })
+    }
+    if (alive)
+      timer = window.setTimeout(
+        tick,
+        view.lineStates.some(
+          (s) =>
+            s.operationId &&
+            ["pending", "applying"].includes(s.sync) &&
+            view.lines.some((l) => l.id === s.lineId && l.agent === "在线"),
+        )
+          ? 1500
+          : 10000,
+      )
+  }
+  void tick()
+  document.addEventListener("visibilitychange", tick)
+  return () => {
+    alive = false
+    clearTimeout(timer)
+    document.removeEventListener("visibilitychange", tick)
+  }
+}
+async function reload() {
+  const seq = ++sequence
+  try {
+    const n = await api<Network>("network")
+    if (seq !== sequence || n.revision < view.revision) return
+    lastSuccess = new Date().toLocaleString()
+    update({ ...n, loaded: true, storageError: "" })
+    void loadMatrix(n.revision)
+  } catch (e) {
+    if (seq === sequence)
+      update({ storageError: String(e) + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
+  }
+}
+export function eligible(r: ForwardRule, x: ExitNode) {
+  return x.protocol === "TCP" && x.approved && r.compatGroup === x.compatGroup
+}
+export function stateText(s?: LineState, line?: Line) {
+  if (s?.retirementPending) return "待确认下线"
+  if (line?.agent !== "在线") return "Agent " + (line?.agent ?? "未知")
+  if (s?.runtime === "degraded") return "监听异常 " + (s.issues ?? []).join(", ")
+  if (s?.sync === "failed") return "应用失败 " + s.errorCode
+  if (s?.sync === "applied") return "已应用"
+  return s?.sync === "applying" ? "正在应用" : "等待下发"
+}
+async function follow(op: Operation, generation: number) {
+  for (let i = 0; generation === session && i < 20; i++) {
+    await new Promise((resolve) => setTimeout(resolve, i < 10 ? 1000 : 5000))
+    if (generation !== session || document.hidden) return
+    try {
+      const result = await api<Operation>("operations/" + op.operationId)
+      await reload()
+      if (["pending", "applying"].includes(result.state)) continue
+      if (result.state === "applied") {
+        if (
+          result.deliveries.every(
+            (d) =>
+              view.lineStates.some(
+                (s) =>
+                  s.lineId === d.lineId &&
+                  s.operationId === op.operationId &&
+                  s.sync === "applied" &&
+                  s.runtime === "ready",
+              ) && view.lines.some((l) => l.id === d.lineId && l.agent === "在线"),
+          ) &&
+          !view.storageError
+        )
+          toast.success("Agent 已确认应用")
+      } else if (result.state === "superseded") toast.info("已由后续配置替代")
+      else
+        toast.error(result.deliveries.map((d) => d.lineId + " " + (d.errorCode || d.state)).join(" · "))
+      return
+    } catch {
+      toast.warning("暂未收到入口确认")
+      return
+    }
+  }
+}
+export async function write(path: string, method: string, body: unknown, revision: number) {
+  const generation = session
+  if (view.busy) throw Error("正在提交，请稍候")
+  update({ busy: true })
+  const headers = { "If-Match": '"' + revision + '"', "Idempotency-Key": newId() }
+  const send = () => api<Operation>(path, method, body, headers)
+  try {
+    const op = await send().catch((e) => {
+      if (generation === session && (e instanceof TypeError || e?.name === "TimeoutError")) return send()
+      throw e
+    })
+    await reload()
+    if (op.state === "pending") {
+      toast.info(
+        op.deliveries.some((d) => view.lines.find((l) => l.id === d.lineId)?.agent !== "在线")
+          ? "已保存，入口离线，恢复后应用"
+          : "已保存，等待入口确认",
+      )
+      void follow(op, session)
+    } else toast.success(op.state === "unchanged" ? "配置未变化" : "配置已保存")
+  } finally {
+    if (generation === session) update({ busy: false })
+  }
+}
+export function useNetwork() {
+  const n = useSyncExternalStore(subscribe, () => view)
+  return {
+    ...n,
+    saveLine: (l: Line, rev: number, editing: boolean) => {
+      const { id, name, host, type, region, provider, remark, expires } = l
+      return write(
+        editing ? "lines/" + id : "lines",
+        editing ? "PUT" : "POST",
+        { id, name, host, type, region, provider, remark, expires },
+        rev,
+      )
+    },
+    saveExit: (x: ExitNode, rev: number, editing: boolean) =>
+      write(
+        editing ? "exits/" + x.id : "exits",
+        editing ? "PUT" : "POST",
+        { ...x, approved: undefined, endpointRev: undefined },
+        rev,
+      ),
+    importExits: (items: ExitNode[], rev: number) => write("exits/import", "POST", { items }, rev),
+    deleteExit: (id: string) => write("exits/" + id, "DELETE", undefined, n.revision),
+    deleteLine: (id: string) => write("lines/" + id, "DELETE", undefined, n.revision),
+    deleteRule: (id: string) => write("rules/" + id, "DELETE", undefined, n.revision),
+    saveRule: (r: ForwardRule, rev: number, editing: boolean) =>
+      write(editing ? "rules/" + r.id : "rules", editing ? "PUT" : "POST", r, rev),
+    enable: (r: ForwardRule) =>
+      write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
+    switchExit: (rule: ForwardRule, x: ExitNode, force: boolean, rev: number) => {
+      if (!eligible(rule, x)) throw Error("请选择已审核且兼容的 TCP 落地")
+      return write(
+        "rules/" + rule.id + "/switch",
+        "POST",
+        { exitId: x.id, mode: force ? "force" : "smooth" },
+        rev,
+      )
+    },
+  }
+}

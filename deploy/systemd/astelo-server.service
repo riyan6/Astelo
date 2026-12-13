@@ -1,0 +1,25 @@
+[Unit]
+Description=Astelo server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=astelo
+Group=astelo
+StateDirectory=astelo
+StateDirectoryMode=0700
+UMask=0077
+ExecStartPre=/opt/astelo/astelo-server --config /etc/astelo/server.json check-config
+ExecStart=/opt/astelo/astelo-server --config /etc/astelo/server.json
+Restart=on-failure
+RestartSec=5
+TimeoutStopSec=40
+LimitNOFILE=32768
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+CapabilityBoundingSet=
+
+[Install]
+WantedBy=multi-user.target
