@@ -81,7 +81,7 @@ func TestEndToEnd(t *testing.T) {
 	}
 	call("GET", "network", nil, 401)
 	csrf = call("POST", "auth/login", server.M{"email": "test@example.org", "password": pass}, 200)["csrfToken"].(string)
-	call("POST", "lines", server.M{"id": "L", "name": "入口", "region": "日本", "host": "entry.example"}, 200)
+	call("POST", "lines", server.M{"id": "L", "name": "入口", "region": "日本", "type": "VLESS", "host": "entry.example"}, 200)
 	listen := func() *net.TCPListener {
 		l, e := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1)})
 		must(e)
@@ -110,7 +110,7 @@ func TestEndToEnd(t *testing.T) {
 		if id == "C" {
 			group = "other"
 		}
-		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "region": "日本", "port": port(l), "compatGroup": group}, 200)
+		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "port": port(l), "compatGroup": group}, 200)
 	}
 	call("GET", "network", nil, 200)
 	binding, e := s.Binding("issue", "L")
@@ -172,18 +172,20 @@ func TestEndToEnd(t *testing.T) {
 	call("POST", "rules/0/switch", server.M{"exitId": "C"}, 422)
 	call("POST", "rules/0/switch", server.M{"exitId": "B"}, 202)
 	wait()
+	checkClosed := func(c net.Conn) {
+		t.Helper()
+		c.SetReadDeadline(time.Now().Add(time.Second))
+		if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
+			t.Fatal("old session survived destination change", err)
+		}
+	}
+	checkClosed(c1)
 	c3 := dial(p)
-	echo(c1, "A")
 	echo(c2, "A")
 	echo(c3, "B")
 	call("POST", "rules/0/switch", server.M{"exitId": "A", "mode": "force"}, 202)
 	wait()
-	for _, c := range []net.Conn{c1, c3} {
-		c.SetReadDeadline(time.Now().Add(time.Second))
-		if _, err := c.Read(make([]byte, 1)); err == nil || os.IsTimeout(err) {
-			t.Fatal("force switch", err)
-		}
-	}
+	checkClosed(c3)
 	echo(c2, "A")
 	fresh := dial(p)
 	echo(fresh, "A")

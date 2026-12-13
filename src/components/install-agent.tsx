@@ -1,63 +1,71 @@
 import { useState } from "react"
-import { CopyIcon } from "lucide-react"
+import { CopyIcon, EllipsisIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 import { api, type Line } from "@/lib/network"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
-import {
-  Drawer,
-  DrawerContent,
-  DrawerDescription,
-  DrawerFooter,
-  DrawerHeader,
-  DrawerTitle,
-} from "@/components/ui/drawer"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
 
-type Ticket = { command: string; expiresAt: number; ports: number[] }
-type Props = { line: Line; needsPort: boolean; revision: number; disabled: boolean }
+type Action = "install" | "redeploy" | "uninstall"
+type Ticket = { command: string; expiresAt?: number }
+type Props = {
+  line: Line
+  needsPort: boolean
+  bound: boolean
+  revision: number
+  disabled: boolean
+  remove: () => void
+}
 
-export function InstallAgent({ line, needsPort, revision, disabled }: Props) {
+export function AgentMenu({ line, needsPort, bound, revision, disabled, remove }: Props) {
   const [busy, setBusy] = useState(false)
-  const [open, setOpen] = useState(false)
+  const [dialog, setDialog] = useState<Action | null>(null)
   const [port, setPort] = useState("")
   const [fallback, setFallback] = useState<Ticket | null>(null)
+  const labels = { install: "部署", redeploy: "部署", uninstall: "卸载" }
+  const descriptions = {
+    install: "10 分钟内有效，仅可绑定一次。重新生成会使旧命令失效，请勿分享。",
+    redeploy: "仅在已绑定的原机重装或修复，不可迁移。执行可能中断当前连接。",
+    uninstall: "仅在原机执行后停用并移除服务，保留配置、凭据和绑定。现有连接将断开。",
+  }
 
   function close() {
-    setOpen(false)
+    setDialog(null)
     setPort("")
     setFallback(null)
   }
 
-  async function copy() {
+  async function copy(action: Action) {
     if (busy || disabled) return
     setBusy(true)
     try {
       const ticket = fallback ?? await api<Ticket>(
-        "lines/" + line.id + "/enrollment",
+        "lines/" + encodeURIComponent(line.id) + "/enrollment",
         "POST",
-        needsPort ? { listenPort: Number(port) } : {},
+        action === "install" ? (needsPort ? { listenPort: Number(port) } : {}) : { action },
         { "If-Match": `"${revision}"` },
       )
-      if (fallback && ticket.expiresAt <= Date.now()) {
+      if (!ticket.command) throw Error("未获取到命令，请重试")
+      if (ticket.expiresAt && ticket.expiresAt <= Date.now()) {
         close()
         throw Error("安装命令已过期，请重新复制")
       }
       try {
         await navigator.clipboard.writeText(ticket.command)
       } catch {
-        // 浏览器拒绝异步写入时，允许用户再次点击或手动全选同一条命令。
         setFallback(ticket)
-        setOpen(true)
+        setDialog(action)
         return
       }
       close()
-      toast.success("已复制 " + line.name + " 的安装命令", {
-        description: "请在 " + line.host + " 上用 root 执行。10 分钟内有效，仅可绑定一次，请勿分享。",
+      toast.success("已复制 " + line.name + " 的 Agent " + labels[action] + "命令", {
+        description: "未执行。" + descriptions[action],
         duration: 8000,
       })
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "生成安装命令失败")
+      toast.error(error instanceof Error ? error.message : "生成命令失败")
     } finally {
       setBusy(false)
     }
@@ -65,28 +73,39 @@ export function InstallAgent({ line, needsPort, revision, disabled }: Props) {
 
   return (
     <>
-      <Button
-        className="mt-1"
-        size="xs"
-        variant="outline"
-        disabled={busy || disabled}
-        title={"在 " + line.host + " 上安装 Agent，重新复制会使旧命令失效"}
-        onClick={() => needsPort ? setOpen(true) : void copy()}
-      >
-        <CopyIcon />
-        {busy ? "正在生成…" : "复制安装命令"}
-      </Button>
-      <Drawer open={open} onOpenChange={(next) => { if (!next && !busy) close() }}>
+      <DropdownMenu>
+        <DropdownMenuTrigger aria-label={line.name + "更多操作"} render={<Button size="sm" variant="ghost" title="更多操作" />}>
+          <EllipsisIcon /><span className="hidden @xl/main:inline">更多</span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" className="w-60">
+          <DropdownMenuItem className="py-2" disabled={busy || disabled}
+            onClick={() => bound ? void copy("redeploy") : needsPort ? setDialog("install") : void copy("install")}>
+            <CopyIcon />
+            <span>复制 Agent 部署命令<span className="block text-xs text-muted-foreground">
+              {bound ? "原机重装或修复，不更换绑定" : "在入口 VPS 首次安装"}
+            </span></span>
+          </DropdownMenuItem>
+          <DropdownMenuItem className="py-2" disabled={busy || disabled || !bound} onClick={() => void copy("uninstall")}>
+            <CopyIcon />
+            <span>复制 Agent 卸载命令<span className="block text-xs text-muted-foreground">
+              {bound ? "执行后保留配置和绑定" : "仅限已绑定的线路"}
+            </span></span>
+          </DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem disabled={busy} variant="destructive" onClick={remove}><Trash2Icon />删除线路</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <Drawer open={!!dialog} onOpenChange={(next) => { if (!next && !busy) close() }}>
         <DrawerContent>
           <DrawerHeader>
-            <DrawerTitle>安装 Agent · {line.name}</DrawerTitle>
+            <DrawerTitle>{dialog && labels[dialog]} Agent · {line.name}</DrawerTitle>
             <DrawerDescription className="break-all">
-              {line.host} · 使用 root 执行。命令 10 分钟内有效，重新生成会使旧命令失效。
+              {line.host} · 使用 root 执行。{dialog && descriptions[dialog]}
             </DrawerDescription>
           </DrawerHeader>
           <form
             className="grid gap-3 overflow-auto px-4 pb-4"
-            onSubmit={(event) => { event.preventDefault(); void copy() }}
+            onSubmit={(event) => { event.preventDefault(); if (dialog) void copy(dialog) }}
           >
             {fallback ? (
               <>
@@ -119,7 +138,7 @@ export function InstallAgent({ line, needsPort, revision, disabled }: Props) {
             )}
             <DrawerFooter className="px-0 pb-0">
               <Button type="submit" disabled={busy || disabled}>
-                {fallback ? "重新复制" : "复制安装命令"}
+                {fallback ? "重新复制" : "复制部署命令"}
               </Button>
               <Button type="button" variant="outline" onClick={close} disabled={busy}>关闭</Button>
             </DrawerFooter>

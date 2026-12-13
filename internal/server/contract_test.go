@@ -21,7 +21,7 @@ func TestWrites(t *testing.T) {
 	if err := s.Admin("admin@example.org", "temporary-test-password", false); err != nil {
 		t.Fatal(err)
 	}
-	body := []byte(`{"id":"L","host":"Entry.example","region":"日本","name":"line"}`)
+	body := []byte(`{"id":"L","host":"Entry.example","region":"日本","type":"VLESS","name":"line"}`)
 	var result string
 	for i := 0; i < 2; i++ {
 		verify(t, s, "", func(x tx) {
@@ -38,7 +38,7 @@ func TestWrites(t *testing.T) {
 	for i := 0; i < 2; i++ {
 		go func() {
 			results <- s.transact(func(x tx) {
-				x.write("POST", "lines", `"1"`, fmt.Sprint(i), []byte(fmt.Sprintf(`{"id":"L%d","name":"new","region":"日本","host":"new.example"}`, i)))
+				x.write("POST", "lines", `"1"`, fmt.Sprint(i), []byte(fmt.Sprintf(`{"id":"L%d","name":"new","region":"日本","type":"VLESS","host":"new.example"}`, i)))
 			})
 		}()
 	}
@@ -55,7 +55,7 @@ func TestWrites(t *testing.T) {
 		t.Fatal(failed)
 	}
 	verify(t, s, "COMPAT_GROUP_REQUIRED", func(x tx) {
-		x.mutate("POST", "exits/import", []byte(`{"items":[{"id":"a","name":"a","host":"a.example","region":"日本","port":443,"protocol":"TCP","compatGroup":"g"},{"name":"b","host":"b.example","region":"日本","port":443,"protocol":"TCP"}]}`))
+		x.mutate("POST", "exits/import", []byte(`{"items":[{"id":"a","name":"a","host":"a.example","region":"日本","port":443,"protocol":"TCP","ipType":"VLESS","compatGroup":"g"},{"name":"b","host":"b.example","region":"日本","port":443,"protocol":"TCP","ipType":"VLESS"}]}`))
 	})
 	verify(t, s, "", func(x tx) {
 		if len(x.backup().Exits) != 0 || x.revision() != 2 {
@@ -66,9 +66,9 @@ func TestWrites(t *testing.T) {
 func seed(t *testing.T, s *Server) (string, string) {
 	t.Helper()
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L","host":"entry.example","region":"日本","name":"线路"}`))
+		x.mutate("POST", "lines", []byte(`{"id":"L","host":"entry.example","region":"日本","type":"VLESS","name":"线路"}`))
 		for _, id := range []string{"A", "B", "C"} {
-			x.mutate("POST", "exits", encode(M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "region": "日本", "port": 443, "compatGroup": "g"}))
+			x.mutate("POST", "exits", encode(M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "port": 443, "compatGroup": "g"}))
 		}
 	})
 	m, e := s.Binding("issue", "L")
@@ -96,7 +96,7 @@ func TestOfflineAndReceipts(t *testing.T) {
 		report.Runtime = "ready"
 		last = x.sync(uid, id, encode(report), true)
 		r := routesOf(last.Snapshot)[0]
-		if r.ID != "C" || r.Epoch != 1 || last.Desired != 3 {
+		if r.ID != "C" || r.Epoch != 2 || last.Desired != 3 {
 			t.Fatal(r, last.Desired)
 		}
 		report.Seq++
@@ -177,7 +177,7 @@ func TestMeasurements(t *testing.T) {
 		if x.history("L", "C", "1h", now())["summary"].(M)["failurePct"] != nil {
 			t.Fatal("missing")
 		}
-		x.mutate("PUT", "exits/B", []byte(`{"id":"B","host":"new.example","region":"日本","port":8443,"name":"B","protocol":"TCP","compatGroup":"g"}`))
+		x.mutate("PUT", "exits/B", []byte(`{"id":"B","host":"new.example","region":"日本","port":8443,"name":"B","protocol":"TCP","ipType":"VLESS","compatGroup":"g"}`))
 		if x.history("L", "B", "1h", now())["summary"].(M)["avgMs"] != nil {
 			t.Fatal("endpoint revision")
 		}
@@ -200,10 +200,10 @@ func TestRestoreAndValidation(t *testing.T) {
 	})
 	verify(t, s, "RESTORE_NOT_EMPTY", func(x tx) { x.restore(raw, false) })
 	verify(t, s, "COMPAT_GROUP_IN_USE", func(x tx) {
-		x.mutate("PUT", "exits/A", []byte(`{"id":"A","host":"a.example","name":"a","region":"日本","port":443,"protocol":"TCP","compatGroup":"other"}`))
+		x.mutate("PUT", "exits/A", []byte(`{"id":"A","host":"a.example","name":"a","region":"日本","port":443,"protocol":"TCP","ipType":"VLESS","compatGroup":"other"}`))
 	})
 	verify(t, s, "VALIDATION_FAILED", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L2","host":"a.example","region":"日本","name":"line","expires":"2026-02-29"}`))
+		x.mutate("POST", "lines", []byte(`{"id":"L2","host":"a.example","region":"日本","type":"VLESS","name":"line","expires":"2026-02-29"}`))
 	})
 	if protocol.Host("2001:0db8:0:0::1") != "2001:db8::1" || protocol.Host("bad:443") != "" || protocol.Host("1.2.3") != "" {
 		t.Fatal("host validation")
@@ -213,7 +213,7 @@ func TestPartialAndRetry(t *testing.T) {
 	s := database(t)
 	uid, id := seed(t, s)
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L2","name":"two","host":"two.example","region":"日本"}`))
+		x.mutate("POST", "lines", []byte(`{"id":"L2","name":"two","host":"two.example","region":"日本","type":"VLESS"}`))
 	})
 	bind, e := s.Binding("issue", "L2")
 	if e != nil {
@@ -253,5 +253,46 @@ func TestPartialAndRetry(t *testing.T) {
 		if retry["state"] != "pending" {
 			t.Fatal(retry)
 		}
+	})
+}
+
+func TestSwitchOnlyDisconnectsAffectedEndpoints(t *testing.T) {
+	s := database(t)
+	seed(t, s)
+	verify(t, s, "", func(x tx) {
+		for i, exit := range []string{"A", "B", "C"} {
+			x.mutate("POST", "rules", encode(M{"id": exit, "lineId": "L", "port": 10001 + i, "exitId": exit, "enabled": true, "compatGroup": "g"}))
+		}
+	})
+	verify(t, s, "VALIDATION_FAILED", func(x tx) {
+		x.mutate("POST", "rules/A/switch", encode(M{"exitId": "B", "mode": "smooth"}))
+	})
+	verify(t, s, "", func(x tx) {
+		checkEpoch := func(want ...int) {
+			t.Helper()
+			for i, id := range []string{"A", "B", "C"} {
+				var got int
+				if !x.scan("select epoch from rules where id=?", []any{id}, &got) || got != want[i] {
+					t.Fatalf("rule %s epoch %d, want %d", id, got, want[i])
+				}
+			}
+		}
+		x.mutate("POST", "rules/A/switch", encode(M{"exitId": "A"}))
+		x.mutate("POST", "exits", encode(M{"id": "Alias", "host": "A.example", "name": "Alias", "protocol": "TCP", "ipType": "VLESS", "region": "日本", "port": 443, "compatGroup": "g"}))
+		x.mutate("POST", "rules/A/switch", encode(M{"exitId": "Alias"}))
+		checkEpoch(0, 0, 0)
+		edit := M{"id": "A", "lineId": "L", "port": 10001, "exitId": "B", "enabled": true, "compatGroup": "g"}
+		x.mutate("PUT", "rules/A", encode(edit))
+		edit["remark"] = "only remark"
+		x.mutate("PUT", "rules/A", encode(edit))
+		shared := M{"id": "B", "name": "renamed", "host": "B.EXAMPLE", "region": "日本", "protocol": "TCP", "ipType": "VLESS", "port": 443, "compatGroup": "g"}
+		x.mutate("PUT", "exits/B", encode(shared))
+		checkEpoch(1, 0, 0)
+		shared["port"] = 444
+		x.mutate("PUT", "exits/B", encode(shared))
+		checkEpoch(2, 1, 0)
+		shared["host"] = "new.example"
+		x.mutate("PUT", "exits/B", encode(shared))
+		checkEpoch(3, 2, 0)
 	})
 }

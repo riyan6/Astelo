@@ -11,7 +11,7 @@ import (
 func TestFixedEntry(t *testing.T) {
 	s := database(t)
 	uid, binding := seed(t, s)
-	line := Line{Asset: Asset{ID: "L", Name: "线路", Region: "日本", Host: "entry.example"}, EntryHost: "IEPL.example", EntryPort: 35896, ListenPort: 18986}
+	line := Line{Type: "VLESS", Asset: Asset{ID: "L", Name: "线路", Region: "日本", Host: "entry.example"}, EntryHost: "IEPL.example", EntryPort: 35896, ListenPort: 18986}
 	save := func(l Line, code string) {
 		t.Helper()
 		verify(t, s, code, func(x tx) { x.mutate("PUT", "lines/L", encode(l)) })
@@ -52,8 +52,8 @@ func TestFixedEntry(t *testing.T) {
 	changed.EntryPort = 443
 	save(changed, "ENTRY_CONFLICT")
 	for _, dup := range []Line{
-		{Asset: Asset{ID: "L2", Name: "重名入口", Region: "日本", Host: "second.example"}, EntryHost: "iepl.example", EntryPort: 35896, ListenPort: 18001},
-		{Asset: Asset{ID: "L3", Name: "重复监听", Region: "日本", Host: "entry.example"}, EntryHost: "another.example", EntryPort: 35897, ListenPort: 18986},
+		{Type: "VLESS", Asset: Asset{ID: "L2", Name: "重名入口", Region: "日本", Host: "second.example"}, EntryHost: "iepl.example", EntryPort: 35896, ListenPort: 18001},
+		{Type: "VLESS", Asset: Asset{ID: "L3", Name: "重复监听", Region: "日本", Host: "entry.example"}, EntryHost: "another.example", EntryPort: 35897, ListenPort: 18986},
 	} {
 		verify(t, s, "LISTENER_CONFLICT", func(x tx) { x.mutate("POST", "lines", encode(dup)) })
 	}
@@ -64,7 +64,7 @@ func TestFixedEntry(t *testing.T) {
 		x.mutate("POST", "rules/R/switch", encode(M{"exitId": "B"}))
 		next := x.sync(uid, binding, encode(protocol.Report{Binding: binding, Seq: 2, Runtime: "unknown"}), true)
 		routes := routesOf(next.Snapshot)
-		if next.Desired != 2 || len(routes) != 1 || routes[0].Listen != 18986 || routes[0].ID != "B" || routes[0].Host != "b.example" || routes[0].Epoch != 0 {
+		if next.Desired != 2 || len(routes) != 1 || routes[0].Listen != 18986 || routes[0].ID != "B" || routes[0].Host != "b.example" || routes[0].Epoch != 1 {
 			t.Fatal(next.Desired, routes)
 		}
 		backup = encode(x.backup())

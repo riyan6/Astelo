@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from "react"
 import { z } from "zod"
+import { sameProtocol } from "./proxy-protocol"
+export { proxyProtocol, proxyProtocolLabel, proxyProtocols, sameProtocol } from "./proxy-protocol"
 
 export const regions = [
   "中国大陆",
@@ -232,8 +234,8 @@ async function reload() {
       update({ storageError: String(e) + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
   }
 }
-export function eligible(r: ForwardRule, x: ExitNode) {
-  return x.protocol === "TCP" && r.compatGroup === x.compatGroup
+export function eligible(r: ForwardRule, x: ExitNode, line: Line | undefined) {
+  return line?.id === r.lineId && x.protocol === "TCP" && r.compatGroup === x.compatGroup && sameProtocol(line, x)
 }
 export function stateText(s?: LineState, line?: Line) {
   if (s?.retirementPending) return "待确认下线"
@@ -328,12 +330,13 @@ export function useNetwork() {
       write(editing ? "rules/" + r.id : "rules", editing ? "PUT" : "POST", r, rev),
     enable: (r: ForwardRule) =>
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
-    switchExit: (rule: ForwardRule, x: ExitNode, force: boolean, rev: number) => {
-      if (!eligible(rule, x)) throw Error("请选择同组 TCP 落地")
+    switchExit: (rule: ForwardRule, x: ExitNode, rev: number) => {
+      if (!eligible(rule, x, n.lines.find((line) => line.id === rule.lineId)))
+        throw Error("请选择线路类型相同、兼容分组一致的 TCP 落地")
       return write(
         "rules/" + rule.id + "/switch",
         "POST",
-        { exitId: x.id, mode: force ? "force" : "smooth" },
+        { exitId: x.id, mode: "force" },
         rev,
       )
     },

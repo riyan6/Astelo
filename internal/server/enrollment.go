@@ -89,6 +89,23 @@ func (p enrollmentPlan) digest() string {
 	return protocol.Hash(encode([]any{protocol.BuildVersion, protocol.InstallerSHA256, p}))
 }
 
+// 只生成原机维护命令。指纹用于防止粘贴到其他入口，不是换绑或登录凭据。
+func (t tx) maintenanceCommand(line, action string) string {
+	require(action == "redeploy" || action == "uninstall", "请选择部署或卸载")
+	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentUpgradeSHA256) {
+		fail(503, "INSTALLER_UNAVAILABLE", "请使用带入口维护脚本校验值的官方发行版")
+	}
+	var uid, binding string
+	if !protocol.ID.MatchString(line) || !t.scan("select uid from lines where id=?", []any{line}, &uid) {
+		fail(404, "NOT_FOUND", "线路不存在")
+	}
+	if !t.scan("select binding_id from agents where line_uid=?", []any{uid}, &binding) {
+		fail(409, "NOT_BOUND", "线路未绑定，请刷新后复制首次安装命令")
+	}
+	fingerprint := protocol.Hash([]byte(uid + "\n" + binding + "\n"))
+	return fmt.Sprintf(`(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/upgrade-agent.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && bash "$tmp" %s %s)`, protocol.BuildVersion, protocol.AgentUpgradeSHA256, action, fingerprint)
+}
+
 // 该响应含短期票据，不能像普通配置修改那样把明文响应写入幂等缓存。
 func (t tx) enrollment(line, match string, b []byte) M {
 	rev := t.revision()
@@ -99,9 +116,14 @@ func (t tx) enrollment(line, match string, b []byte) M {
 		fail(412, "REVISION_CONFLICT", "线路配置已变化，请刷新后重新复制")
 	}
 	var req struct {
-		ListenPort int `json:"listenPort"`
+		ListenPort int    `json:"listenPort"`
+		Action     string `json:"action"`
 	}
 	decode(b, &req)
+	if req.Action != "" {
+		require(req.ListenPort == 0, "原机维护不能指定监听端口")
+		return M{"command": t.maintenanceCommand(line, req.Action)}
+	}
 	p := t.plan(line, req.ListenPort)
 	code := random(32)
 	expires := now() + (10 * time.Minute).Milliseconds()

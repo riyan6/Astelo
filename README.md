@@ -16,7 +16,7 @@
 
 - 每台入口运行一个 Agent，可独立配置多个端口。管理服务不经过业务流量，落地端无需安装 Astelo。
 - 已有固定映射时，在线路上填客户端使用的入口地址、入口端口和 VPS 实际监听端口。只改落地，外部入口和本地监听保持不变；无需 Astelo 操作上游。留空三项则沿用直连多端口。
-- 平滑切换只影响新连接。强制切换会断开对应规则的已有连接，客户端需要自行重连。
+- 更换实际目标主机或端口后，已启用规则的已有连接断开，客户端需重连。其他规则不受影响，同端点无需断开。
 - 按地区筛选，按兼容组限制落地选择。兼容关系由管理员核对，平台不保存业务协议密钥。
 - 保存 TCP 落地后，在转发页选择同组落地即可使用，不需要二次确认或配置模式。入口继续验证管理机签名。页面区分期望配置、上次确认结果和离线状态。
 - 入口实测 TCP 建连耗时，按 1 小时、24 小时和 7 天查看趋势。TCP 连接失败率与网络丢包率含义不同。
@@ -24,18 +24,20 @@
 ## 升级现有部署
 
 - **已安装入口改为 5 秒同步**：在入口机执行[入口升级脚本](docs/deployment.md#upgrade-agent)，不用重绑。重启会中断现有连接，建议安排维护窗口。延迟仍按分钟采样，与 24 小时图的 15 分钟汇总不同。
-- **管理机**：beta.6 不需要为此次同步调整升级。默认安装的 beta.1 至 beta.6 请使用[管理端升级脚本](docs/deployment.md#upgrade-server)，不要重跑安装、初始化或签发命令。升级保留现有账号和配置，不会安装或重启入口 Agent。
+- **管理机**：仅升级管理机即可使用新版页面与切换行为。默认安装的 beta.1 至 beta.7 请使用[管理端升级脚本](docs/deployment.md#upgrade-server)，不要重跑安装、初始化或签发命令。升级保留现有账号和配置，不会安装或重启入口 Agent。
+
+线路管理 → **更多** 支持复制 [Agent 部署与卸载命令](docs/deployment.md#agent-actions)。已绑定的线路可在原机重装，卸载保留身份和配置。复制不会执行命令。
 
 ## 一键安装
 
 Linux + systemd（管理端需 247+），以下命令仅用于首次安装管理机。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。管理服务使用 systemd 提供的密钥签名，请保留原始密钥并保护好管理机和管理员账号。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.7/install.sh -o /root/install.sh && bash /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8/install.sh -o /root/install.sh && bash /root/install.sh
 ```
 
 1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
-2. **入口机只需粘贴一次**。在面板添加线路，点「复制安装命令」，10 分钟内粘贴到该 VPS 的 root Bash 执行。不要再手动签发、复制文件或拼参数。固定映射使用本机监听端口，直连且暂无规则时在面板填一个端口。
+2. **入口机只需粘贴一次**。在面板添加线路，点「复制 Agent 部署命令」，10 分钟内粘贴到该 VPS 的 root Bash 执行。不要再手动签发、复制文件或拼参数。固定映射使用本机监听端口，直连且暂无规则时在面板填一个端口。
 3. 确认入口在线后，在网页保存落地并创建转发。落地无需安装。命令只用于新绑定，不会覆盖已有 Agent。
 
 [一键绑定、手动安装与升级](docs/deployment.md)。测试时先用空闲端口，保留原转发程序。
@@ -52,7 +54,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.7` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.8` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
 
 ## 开发资料
 

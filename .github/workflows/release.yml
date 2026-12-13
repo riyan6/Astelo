@@ -72,8 +72,8 @@ jobs:
           ./astelo-agent --config agent.json check-config
       - name: Test installation and management upgrade on systemd
         run: |
-          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50 aacd66e3f5f468b3ba8a59e560e50ab00b107136 6d3706095c704f6e948d40c2ae7b773687430fbc 8c65c8136eb1b13856294465a8c57ce94b748dc6)
-          for v in 1 2 3 4 5 6; do
+          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50 aacd66e3f5f468b3ba8a59e560e50ab00b107136 6d3706095c704f6e948d40c2ae7b773687430fbc 8c65c8136eb1b13856294465a8c57ce94b748dc6 30d96fdde0d56a5a4d27911f1bcd0452fa6b4630)
+          for v in 1 2 3 4 5 6 7; do
             dir="$RUNNER_TEMP/beta$v"
             mkdir "$dir"
             git archive "${commits[$v]}" | tar xf - -C "$dir"

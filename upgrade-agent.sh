@@ -2,7 +2,7 @@
 # Only the entry Agent, never its credentials, systemd settings or replay state.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.7
+tag=v0.1.0-beta.8
 base=/opt/astelo
 service=astelo-agent
 config=/etc/astelo-agent/config.json
@@ -11,7 +11,12 @@ state=/var/lib/astelo-agent/state.json
 unit=/etc/systemd/system/astelo-agent.service
 drop=$unit.d/low-port.conf
 die() { echo "Astelo: $*" >&2; exit 1; }
-[[ $# == 0 && $EUID == 0 && $(uname -s) == Linux ]] || die '请在入口机用 root 执行 bash upgrade-agent.sh'
+action=upgrade
+if (( $# )); then
+  [[ $# == 2 && ( $1 == redeploy || $1 == uninstall ) && $2 =~ ^[0-9a-f]{64}$ ]] || die '请从面板重新复制完整命令'
+  action=$1
+fi
+[[ $EUID == 0 && $(uname -s) == Linux ]] || die '请在入口机用 root 执行 bash upgrade-agent.sh'
 case $(uname -m) in
   x86_64|amd64) arch=amd64 ;;
   aarch64|arm64) arch=arm64 ;;
@@ -20,23 +25,32 @@ esac
 for cmd in curl jq tar sha256sum runuser systemctl journalctl flock ss; do
   command -v "$cmd" >/dev/null || die "缺少 $cmd"
 done
+[[ -d $base && ! -L $base && $(stat -c '%u:%a' "$base") == 0:755 ]] || die '找不到原机安装目录，请在原入口执行'
 cd "$base"
 exec 9< .
 flock -n 9 || die '另一个升级正在进行'
-for path in "$base" /etc/astelo-agent /var/lib/astelo-agent "$service" "$config" "$token" "$state" "$unit"; do
+for path in "$base" /etc/astelo-agent /var/lib/astelo-agent "$config" "$token" "$state"; do
   [[ -e $path && ! -L $path ]] || die "需要原版安装路径：$path"
 done
-[[ -x $service && $(stat -c '%u:%a' "$service") == 0:755 && $(stat -c %a "$token") =~ ^(400|600)$ ]] || die '请核对 Agent 安装及凭据权限'
+[[ $(stat -c %a "$token") =~ ^(400|600)$ ]] || die '请核对 Agent 安装及凭据权限'
 jq -e --arg t "$token" '.tokenFile==$t and .stateDir=="/var/lib/astelo-agent" and (.serverUrl|startswith("https://"))' "$config" >/dev/null || die '非默认路径，请手动升级'
+[[ $(stat -c %u "$config") == 0 ]] || die '请核对本机配置所有者'
+if [[ $action != upgrade ]]; then
+  identity=$(jq -er '.lineUid,.bindingId' "$config" | sha256sum | cut -d' ' -f1)
+  [[ $identity == "$2" ]] || die '本机绑定与命令不符，请核对原入口机和线路；不会覆盖凭据'
+fi
+marker=$base/.agent-uninstalled
+unitsha=214abd9419b5c55c4ecb8459b4cb69e7aeaead5d86169780fc148e7f4cbd3894
+dropsha=c3a8e0992a2d4bb9c58f8d9b34f1e71db319c7275b0ffb61f4e7c20bb990697c
 info() { systemctl show --value -p "$1" "$service"; }
 fingerprint() { sha256sum "$1" | cut -d' ' -f1; }
 stock() {
   local overrides
   [[ $(info FragmentPath) == "$unit" && $(info NeedDaemonReload) == no &&
-     $(fingerprint "$unit") == 214abd9419b5c55c4ecb8459b4cb69e7aeaead5d86169780fc148e7f4cbd3894 ]] || return 1
+     $(fingerprint "$unit") == "$unitsha" ]] || return 1
   overrides=$(info DropInPaths) || return 1
   if [[ -n $overrides || -e $drop || -L $drop ]]; then
-    [[ $overrides == "$drop" && ! -L $drop && $(fingerprint "$drop") == c3a8e0992a2d4bb9c58f8d9b34f1e71db319c7275b0ffb61f4e7c20bb990697c ]] || return 1
+    [[ $overrides == "$drop" && ! -L $drop && $(fingerprint "$drop") == "$dropsha" ]] || return 1
   fi
 }
 running() {
@@ -55,16 +69,77 @@ listeners() {
     awk -v port="$port" -v pid="$1" '$4 ~ ":" port "$" && index($0, "pid=" pid ",") {found=1} END{exit !found}' <<< "$sockets" || return 1
   done
 }
-stock || die '非默认服务单元或有未重载的修改，请先检查'
-pid=$(info MainPID)
-running "$pid" && listeners "$pid" || die '原 Agent 未正常运行或存在未应用的配置，请先排查'
-old=$(runuser -u astelo-agent -- "$base/$service" --version)
-case $old in
-  "$tag") echo "已是 $tag，未重启"; exit 0 ;;
-  v0.1.0-beta.[1-6]) ;;
-  *) die "不支持从 $old 升级，请手动核对版本" ;;
-esac
-stamp=$(sha256sum "$config" "$token" "$unit" "$service")
+# Only a verified removal marker may authorize recreating a missing unit.
+removed=no
+active=no
+low=no
+absent() {
+  [[ ! -e $service && ! -L $service && ! -e $unit && ! -L $unit && ! -e $drop && ! -L $drop &&
+     $(info LoadState || true) == not-found && -z $(info DropInPaths || true) ]]
+}
+if [[ -e $marker || -L $marker ]]; then
+  [[ $action != upgrade && -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:600 ]] && absent || die '原机卸载记录和服务不符，请检查后使用面板部署命令'
+  read -r saved low < "$marker"
+  [[ $saved == "$identity" && ( $low == yes || $low == no ) ]] || die '卸载记录与原机身份不符'
+  if [[ $action == uninstall ]]; then echo '已经卸载，保留原机身份'; exit 0; fi
+  removed=yes
+  stamp=$(sha256sum "$config" "$token" "$marker")
+else
+  [[ -f $unit && ! -L $unit && -f $service && ! -L $service && $(stat -c '%u:%a' "$service") == 0:755 ]] && stock || die '非默认安装、服务有未重载修改或缺少卸载记录'
+  [[ ! -e $drop ]] || low=yes
+  pid=$(info MainPID)
+  if running "$pid"; then
+    active=yes
+  elif [[ $action == upgrade || $pid != 0 || ! $(info ActiveState) =~ ^(inactive|failed)$ ]]; then
+    die 'Agent 状态异常，请先排查'
+  fi
+  if [[ $action == upgrade ]]; then listeners "$pid" || die '原 Agent 未正常监听或存在未应用配置，请先排查'; fi
+  old=$(runuser -u astelo-agent -- "$base/$service" --version)
+  case $old in
+    "$tag") if [[ $action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi ;;
+    v0.1.0-beta.[1-7]) ;;
+    *) die "不支持从 $old 操作，请手动核对版本" ;;
+  esac
+  stamp=$(sha256sum "$config" "$token" "$unit" "$service")
+fi
+if [[ $action == uninstall ]]; then
+  # Never remove user-supplied overrides, state or secrets.
+  enabled=$(info UnitFileState)
+  [[ $enabled == enabled || $enabled == disabled ]] || die '请先检查服务自启动设置'
+  echo '正在卸载本机 Agent，现有连接将断开。'
+  recovery=$(mktemp -d "$base/.agent-removal.XXXXXXXX")
+  cp -p "$unit" "$recovery/unit"
+  if [[ $low == yes ]]; then cp -p "$drop" "$recovery/drop"; fi
+  undo_remove() {
+    trap - EXIT HUP INT TERM
+    echo "卸载未完成，正在恢复。备份：$recovery" >&2
+    if [[ -f $recovery/program ]]; then mv -T "$recovery/program" "$service"; fi
+    cp -p "$recovery/unit" "$unit"
+    if [[ $low == yes ]]; then cp -p "$recovery/drop" "$drop"; fi
+    if [[ -f $marker ]]; then unlink "$marker"; fi
+    systemctl daemon-reload
+    if [[ $enabled == enabled ]]; then systemctl enable "$service"; fi
+    if [[ $active == yes ]]; then systemctl start "$service"; fi
+    exit 1
+  }
+  trap undo_remove EXIT
+  trap 'exit 1' HUP INT TERM
+  systemctl disable --now "$service"
+  [[ $(info MainPID) == 0 ]]
+  if [[ $low == yes ]]; then unlink "$drop"; fi
+  unlink "$unit"
+  mv -T "$service" "$recovery/program"
+  systemctl daemon-reload
+  absent || die '检测到其他 Agent 单元，请人工检查'
+  printf '%s %s\n' "$identity" "$low" > "$marker"
+  trap - EXIT HUP INT TERM
+  unlink "$recovery/program"
+  unlink "$recovery/unit"
+  if [[ $low == yes ]]; then unlink "$recovery/drop"; fi
+  rmdir "$recovery"
+  echo '已卸载 Agent，保留原机配置、凭据和状态。面板仍保留绑定，稍后显示离线；在原机运行部署命令可恢复。'
+  exit 0
+fi
 name="astelo-$tag-linux-$arch"
 work=$(mktemp -d "$base/.agent-upgrade.XXXXXXXX")
 chmod 0711 "$work"
@@ -80,6 +155,14 @@ echo "正在校验 $name，稍后重启入口会中断现有连接。"
   chmod 0755 new
   [[ $(runuser -u astelo-agent -- "$work/new" --version) == "$tag" ]] || die '版本不符'
   runuser -u astelo-agent -- "$work/new" --config "$config" check-config
+  if [[ $removed == yes ]]; then
+    tar xOf "$name.tar.gz" "$name/deploy/systemd/$service.service" > unit
+    [[ $(fingerprint unit) == "$unitsha" ]]
+    if [[ $low == yes ]]; then
+      tar xOf "$name.tar.gz" "$name/deploy/low-port.conf" > drop
+      [[ $(fingerprint drop) == "$dropsha" ]]
+    fi
+  fi
   unlink "$name.tar.gz"
 )
 origin=$(jq -er '.serverUrl' "$config")
@@ -87,14 +170,33 @@ ca=$(jq -r '.caFile // empty' "$config")
 args=()
 if [[ -n $ca ]]; then args=(--cacert "$ca"); fi
 [[ $(curl -q -sS --proto '=https' "${args[@]}" --max-time 8 -o /dev/null -w '%{http_code}' "$origin/readyz") == 200 ]] || die '管理端未就绪，未重启'
-stock && running "$pid" && listeners "$pid" && [[ $(sha256sum "$config" "$token" "$unit" "$service") == "$stamp" ]] || die '预检期间原服务发生变化，未重启'
-cp -p "$service" "$work/previous"
+if [[ $removed == yes ]]; then
+  absent && [[ $(sha256sum "$config" "$token" "$marker") == "$stamp" ]] || die '预检期间卸载状态发生变化'
+else
+  stock && [[ $(info MainPID) == "$pid" && $(sha256sum "$config" "$token" "$unit" "$service") == "$stamp" ]] || die '预检期间原服务发生变化，未重启'
+  if [[ $active == yes ]]; then running "$pid" || die '原服务发生变化'; fi
+  if [[ $action == upgrade ]]; then listeners "$pid" || die '监听发生变化，未重启'; fi
+  cp -p "$service" "$work/previous"
+fi
 rollback() {
   trap - EXIT HUP INT TERM
+  if [[ $removed == yes ]]; then
+    echo '本次重装未确认，保留本机身份并恢复卸载状态。' >&2
+    if [[ -f $unit ]]; then
+      systemctl daemon-reload
+      systemctl disable --now "$service" || die '无法停止重装服务，请人工检查'
+      unlink "$unit"
+    fi
+    if [[ $low == yes && -f $drop ]]; then unlink "$drop"; fi
+    if [[ -f $service ]]; then unlink "$service"; fi
+    systemctl daemon-reload
+    exit 1
+  fi
   echo "升级未确认，正在恢复 $old。原程序：$work/previous" >&2
   systemctl stop "$service" || die '无法停止服务，请人工检查'
   cp -p "$work/previous" "$work/restore"
   mv -T "$work/restore" "$service"
+  if [[ $active != yes ]]; then echo "已恢复旧文件，保持停止状态"; exit 1; fi
   systemctl reset-failed "$service"
   systemctl start "$service"
   for i in {1..12}; do
@@ -109,8 +211,18 @@ rollback() {
 }
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
-systemctl stop "$service"
+if [[ $removed == no ]]; then systemctl stop "$service"; fi
 mv -T "$work/new" "$service"
+if [[ $removed == yes ]]; then
+  install -m 0644 "$work/unit" "$unit"
+  if [[ $low == yes ]]; then
+    mkdir -p -m 0755 "$unit.d"
+    install -m 0644 "$work/drop" "$drop"
+  fi
+  systemctl daemon-reload
+  stock || die '不能加载原机服务'
+  systemctl enable "$service"
+fi
 systemctl start "$service"
 invocation=$(info InvocationID)
 [[ $invocation =~ ^[a-f0-9]{32}$ ]] || die '无法识别服务启动实例'
@@ -119,6 +231,12 @@ for i in {1..25}; do
   if running "$p" && listeners "$p" &&
       journalctl -q -o cat --no-pager "_SYSTEMD_INVOCATION_ID=$invocation" | grep -E '(^| )initial sync ready$' >/dev/null &&
       [[ $(info InvocationID) == "$invocation" ]]; then
+    if [[ $removed == yes ]]; then
+      unlink "$marker"
+      trap - EXIT HUP INT TERM
+      echo "入口 $tag 已恢复，已确认本次同步和监听。"
+      exit 0
+    fi
     trap - EXIT HUP INT TERM
     echo "入口 $old → $tag，已确认本次同步和监听。原程序：$work/previous"
     exit 0

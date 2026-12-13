@@ -10,21 +10,15 @@ import {
   MinimizeIcon,
   PauseIcon,
   PlayIcon,
-  SearchIcon,
-  ServerIcon,
   ArrowUpRightIcon,
 } from "lucide-react"
 import { Link } from "react-router-dom"
-import { LineStatus } from "@/components/line-status"
-import { eligible, endpoint, ingress, useNetwork } from "@/lib/network"
+import { eligible, endpoint, ingress, proxyProtocolLabel, useNetwork } from "@/lib/network"
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
-import { ExitPicker } from "@/components/exit-picker"
 import { latency, latencyText, useSampleTime, useTrend } from "@/lib/latency"
-import { Input } from "@/components/ui/input"
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import "./dashboard.css"
 
 function TopologyPaths({
@@ -34,6 +28,9 @@ function TopologyPaths({
   source,
   destination,
   fromClient = false,
+  labels,
+  pending,
+  dormant,
 }: {
   lineY: number[]
   exitY: number[]
@@ -41,6 +38,9 @@ function TopologyPaths({
   source: number | null
   destination: number | null
   fromClient?: boolean
+  labels?: { text: string; description: string; muted: boolean; trend?: string }[]
+  pending: boolean[]
+  dormant: boolean[]
 }) {
   const svg = useRef<SVGSVGElement>(null)
   const [size, setSize] = useState({ width: 0, height: 0 })
@@ -54,13 +54,31 @@ function TopologyPaths({
   }, [])
 
   const { width, height } = size
-  // 上行线按入口从上往下转弯，下行线反过来，汇入同一节点时不会互相穿越。
-  const lanes = targets
-    .map((target, id) => ({
-      id,
-      order: exitY[target] < lineY[id] ? id : targets.length * 2 - id,
-    }))
-    .sort((a, b) => a.order - b.order)
+  // 每条线按自己的入口和实际落地取中点。多线交叉时给标签错开放置，曲线随锚点走。
+  const edges = targets.flatMap((target, id) => {
+    if (target < 0) return []
+    const line = (height * lineY[id]) / 100
+    const peers = targets.flatMap((value, i) => (exitY[value] === exitY[target] ? [i] : []))
+    const offset = (peers.indexOf(id) - (peers.length - 1) / 2) * Math.min(7, 28 / peers.length)
+    const start = fromClient
+      ? height / 2 + (id - (targets.length - 1) / 2) * Math.min(10, 42 / targets.length)
+      : line
+    const end = fromClient ? line : (height * exitY[target]) / 100 + offset
+    return [{ id, target, start, end, mid: (start + end) / 2 }]
+  })
+  if (!fromClient) {
+    const sorted = [...edges].sort((a, b) => a.mid - b.mid || a.id - b.id)
+    let low = 14
+    for (const edge of sorted) {
+      edge.mid = Math.max(edge.mid, low)
+      low = edge.mid + 28
+    }
+    let high = height - 14
+    for (const edge of sorted.reverse()) {
+      edge.mid = Math.min(edge.mid, high)
+      high = edge.mid - 28
+    }
+  }
   return (
     <svg
       ref={svg}
@@ -68,33 +86,16 @@ function TopologyPaths({
       aria-hidden="true"
     >
       {width > 0 &&
-        targets.map((target, id) => {
-          if (target < 0) return null
-          const line = (height * lineY[id]) / 100
-          // 同一落地的接点按入口顺序排开。
-          const peers = targets.flatMap((value, i) => (exitY[value] === exitY[target] ? [i] : []))
-          const offset = (peers.indexOf(id) - (peers.length - 1) / 2) * Math.min(7, 28 / peers.length)
-          const start = fromClient
-            ? height / 2 + (id - (targets.length - 1) / 2) * Math.min(10, 42 / targets.length)
-            : line
-          const end = fromClient ? line : (height * exitY[target]) / 100 + offset
-          const direction = Math.sign(end - start)
-          const radius = Math.min(13, width / 8, Math.abs(end - start) / 2)
-          const turn = fromClient
-            ? width * (0.75 - Math.abs(lineY[id] - 50) / 95)
-            : width *
-              (0.16 + (0.68 * (lanes.findIndex((lane) => lane.id === id) + 0.5)) / targets.length)
-          const path =
-            `M0 ${start} H${turn - radius} ` +
-            `Q${turn} ${start} ${turn} ${start + radius * direction} ` +
-            `V${end - radius * direction} ` +
-            `Q${turn} ${end} ${turn + radius} ${end} H${width}`
+        edges.map(({ id, target, start, end, mid }) => {
+          const path = `M0 ${start} C${width * 0.24} ${start},${width * 0.26} ${mid},${width * 0.5} ${mid} S${width * 0.76} ${end},${width} ${end}`
           const dim =
             (source !== null && source !== id) || (destination !== null && destination !== target)
           return (
             <g
               key={id}
               data-dim={dim}
+              data-pending={pending[id]}
+              data-dormant={dormant[id]}
               className={id < targets.length / 2 ? "route-teal" : "route-violet"}
             >
               <path d={path} className="route-gap" />
@@ -112,6 +113,35 @@ function TopologyPaths({
             </g>
           )
         })}
+      {labels &&
+        width > 0 &&
+        edges.map(({ id, target, mid }) => {
+          const { text, description, muted, trend } = labels[id]
+          const dim =
+            (source !== null && source !== id) || (destination !== null && destination !== target)
+          const w = Math.min(width - 4, Math.max(50, text.length * 6.6 + 18))
+          return (
+            <g
+              key={"badge-" + id}
+              className="route-latency"
+              transform={`translate(${width / 2} ${mid})`}
+              data-muted={muted}
+              data-dim={dim}
+            >
+              <title>{description}</title>
+              <rect x={-w / 2} y={-10} width={w} height={20} rx={10} />
+              <text y={4} textAnchor="middle">
+                {text}
+              </text>
+              {trend && (
+                <g transform="translate(-33 13)">
+                  <rect width={66} height={20} rx={5} />
+                  <path transform="translate(3 3)" d={trend} />
+                </g>
+              )}
+            </g>
+          )
+        })}
     </svg>
   )
 }
@@ -125,57 +155,67 @@ export function DashboardPage() {
     revision,
     lineStates,
     busy,
+    storageError,
   } = useNetwork()
   const [selectedRev, setSelectedRev] = useState(0)
-  const [force, setForce] = useState(false)
   const groups = Array.from(new Set(nodes.map((node) => node.region)))
   const exits = groups.flatMap((region, group) => {
     const members = nodes.filter((node) => node.region === region)
-    return members.map((node, index) => ({ ...node, group, first: index === 0, count: members.length }))
+    return members.map((node, index) => ({
+      ...node,
+      group,
+      first: index === 0,
+      count: members.length,
+    }))
   })
-  const routes = rules.map((rule) => {
-    const line = lines.find((line) => line.id === rule.lineId)!
-    const exit = nodes.find((node) => node.id === rule.exitId)!
-    return {
-      ...rule,
-      rule,
-      name: line.name,
-      address: ingress(line, rule.port),
-      listener: line.listenPort ? endpoint(line.host, rule.port) : "",
-      exit,
-    }
-  })
-  // 一条入口可以监听多个端口，按规则独立切换。停用的规则仅在下方列表展示。
-  const active = routes.flatMap((rule) => {
-    const applied = lineStates
-      .find((s) => s.lineId === rule.lineId)
-      ?.appliedListeners?.find((r) => r.ruleId === rule.id)
-    if (!applied) return []
-    const exit = nodes.find((n) => n.id === applied.exitId)
-    return exit
-      ? [
-          {
-            ...rule,
-            exitId: applied.exitId,
-            port: applied.port,
-            address: ingress(lines.find((l) => l.id === rule.lineId)!, applied.port),
-            exit: {
-              ...exit,
+  // 先用 Agent 最后确认的监听；只有从未确认过的规则才画虚线，不把期望误当作生效。
+  const sources = lines.flatMap((line) => {
+    const state = lineStates.find((s) => s.lineId === line.id)
+    const routes = rules
+      .filter((r) => r.lineId === line.id)
+      .flatMap((rule) => {
+        const applied = state?.appliedListeners?.find((r) => r.ruleId === rule.id)
+        if (!applied && !rule.enabled) return []
+        const node = nodes.find((n) => n.id === (applied?.exitId ?? rule.exitId))
+        if (!node) return []
+        const port = applied?.port ?? rule.port
+        const exit = applied
+          ? {
+              ...node,
               host: applied.host,
               port: applied.targetPort,
               endpointRev: applied.endpointRev,
-            },
+            }
+          : node
+        const dormant =
+          !!storageError || line.agent !== "在线" || state?.runtime !== "ready" || !applied
+        const status = !applied
+          ? state?.sync === "failed"
+            ? "应用失败"
+            : "待确认"
+          : dormant || state?.sync !== "applied"
+            ? "上次确认"
+            : ""
+        return [
+          {
+            ...rule,
+            port,
+            address: ingress(line, port),
+            exitId: node.id,
+            exit,
+            pending: !applied,
+            dormant,
+            status,
           },
         ]
-      : []
+      })
+    return (routes.length ? routes : [null]).map((rule) => ({ line, rule }))
   })
-  const sources = lines.flatMap((line) => {
-    const ports = active.filter((rule) => rule.lineId === line.id)
-    return (ports.length ? ports : [null]).map((rule) => ({ line, rule }))
-  })
+  const pending = sources.map(({ rule }) => !!rule?.pending)
+  const dormant = sources.map(({ rule }) => !!rule?.dormant)
   const targets = sources.map(({ rule }) => exits.findIndex((exit) => exit.id === rule?.exitId))
   const [collapsed, setCollapsed] = useState<string[]>([])
-  const [showLatency, setShowLatency] = useState(false)
+  const [showLatency, setShowLatency] = useState(true)
   const time = useSampleTime()
   let rows = 0
   const rowNumbers = exits.map(({ region, first }) => {
@@ -183,7 +223,7 @@ export function DashboardPage() {
     if (!collapsed.includes(region)) rows++
     return rows - 0.5
   })
-  const graphHeight = Math.max(rows * 36, sources.length * 80, 400)
+  const graphHeight = Math.max(rows * 40, sources.length * 70, 340)
   const viewport = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
   const [zoom, setZoom] = useState(1)
@@ -202,19 +242,23 @@ export function DashboardPage() {
   }
   const scale = zoom * Math.min(1, (height || graphHeight) / graphHeight)
 
+  const canvasHeight = Math.max(graphHeight, height)
+  const lineGap = Math.min(94, canvasHeight / sources.length)
   const lineY = sources.map(
-    (_, i) => 50 + (i - (sources.length - 1) / 2) * Math.min(18, 100 / sources.length),
+    (_, i) => 50 + ((i - (sources.length - 1) / 2) * lineGap * 100) / canvasHeight,
   )
-  const exitY = rowNumbers.map((row) => (row * 100) / rows)
+  const exitHeight = Math.min(canvasHeight, rows * 48)
+  const exitY = rowNumbers.map((row) => 50 + ((row / rows - 0.5) * exitHeight * 100) / canvasHeight)
   const [sourceId, setSource] = useState<string | null>(null)
   const [destinationId, setDestination] = useState<string | null>(null)
   const sourceIndex = sources.findIndex(({ rule }) => rule?.id === sourceId)
   const exitIndex = exits.findIndex((exit) => exit.id === destinationId)
   const source = sourceIndex < 0 ? null : sourceIndex
   const destination = exitIndex < 0 ? null : exitIndex
-  const [hovered, setHovered] = useState<{ source: number | null; destination: number | null } | null>(
-    null,
-  )
+  const [hovered, setHovered] = useState<{
+    source: number | null
+    destination: number | null
+  } | null>(null)
   const hoveredSource = showLatency && hovered?.source != null ? sources[hovered.source] : undefined
   const trendData = useTrend(hoveredSource?.line, hoveredSource?.rule?.exit, 1, time)?.data
   const highlight =
@@ -224,7 +268,6 @@ export function DashboardPage() {
   )
   const [fullscreen, setFullscreen] = useState(false)
   const topology = useRef<HTMLElement>(null)
-  const [search, setSearch] = useState("")
   useEffect(() => {
     const syncFullscreen = () => {
       fit()
@@ -234,20 +277,35 @@ export function DashboardPage() {
     return () => document.removeEventListener("fullscreenchange", syncFullscreen)
   }, [])
 
-  const filtered = routes.filter(({ name, address, listener, exit }) =>
-    [name, address, listener, exit.name, exit.host, exit.region, exit.provider].some((text) =>
-      text.toLowerCase().includes(search.trim().toLowerCase()),
-    ),
-  )
-  const metrics = [
-    { label: "入口线路", value: lines.length },
-    { label: "落地节点", value: exits.length },
-    { label: "当前连接", value: "—" },
-    { label: "总吞吐量", value: "—" },
-  ]
+  const labels = sources.map(({ line, rule }, id) => {
+    const value =
+      rule && !rule.pending && time.revision === revision
+        ? latency(line, rule.exit, time)
+        : undefined
+    const text = rule?.pending ? rule.status : value?.stale ? "已过期" : latencyText(value)
+    const description = rule?.pending ? text : "入口到落地 TCP 延迟：" + latencyText(value)
+    const trend =
+      hovered?.source === id && !value?.stale && value && trendData
+        ? trendData.points
+            .map(({ delay }, i) => {
+              if (delay === null) return ""
+              const y =
+                12 -
+                (10 * (delay - trendData.summary.minMs!)) /
+                  Math.max(1, trendData.summary.maxMs! - trendData.summary.minMs!)
+              return (i === 0 || trendData.points[i - 1].delay === null ? "M" : "L") + i + " " + y
+            })
+            .join(" ")
+        : undefined
+    return {
+      text,
+      description,
+      trend,
+      muted: !value || value.stale || value.delayMs === null || !!rule?.dormant,
+    }
+  })
 
   function clearSelection() {
-    setForce(false)
     setSource(null)
     setDestination(null)
     setHovered(null)
@@ -259,34 +317,28 @@ export function DashboardPage() {
     clearSelection()
     if (!rule || !exit || rule.exitId === exitId) return
     try {
-      if (force && !confirm("确认断开此规则全部已有连接？")) return
-      await submitSwitch(rule, exit, force, selectedRev)
+      await submitSwitch(rule, exit, selectedRev)
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "切换失败")
     }
   }
 
   return (
-    <div className="flex min-w-0 flex-col gap-5 p-3 @xl/main:p-5 @4xl/main:p-6">
+    <div className="flex min-w-0 flex-1 flex-col p-2 @xl/main:p-4">
       <section
         ref={topology}
         className="topology"
         aria-label="线路拓扑"
-        data-paused={
-          paused ||
-          lines.some((l) => l.agent !== "在线") ||
-          lineStates.some((s) => s.runtime !== "ready")
-        }
+        data-paused={paused}
         onKeyDown={(event) => {
           if (event.key === "Escape") clearSelection()
         }}
       >
         <div className="topology-toolbar">
           <h2 className="text-base font-semibold">线路拓扑</h2>
-          <label className="flex items-center gap-1 text-xs">
-            <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-            强制切换
-          </label>
+          <span className="topology-counts">
+            {lines.length} 入口 · {nodes.length} 落地
+          </span>
           <div className="ml-auto flex gap-1">
             {hasGraph && (
               <>
@@ -373,7 +425,6 @@ export function DashboardPage() {
               className="topology-viewport"
               ref={viewport}
               style={{
-                height: "min(" + graphHeight + "px, 74dvh)",
                 touchAction: zoom > 1 ? "none" : "pan-y",
               }}
               onPointerDown={(e) => {
@@ -383,7 +434,8 @@ export function DashboardPage() {
               }}
               onPointerMove={(e) => {
                 const start = drag.current
-                if (start?.id === e.pointerId) setPan({ x: e.clientX - start.x, y: e.clientY - start.y })
+                if (start?.id === e.pointerId)
+                  setPan({ x: e.clientX - start.x, y: e.clientY - start.y })
               }}
               onLostPointerCapture={() => {
                 drag.current = null
@@ -392,7 +444,7 @@ export function DashboardPage() {
               <div
                 className="topology-graph"
                 style={{
-                  height: Math.max(graphHeight, height),
+                  height: canvasHeight,
                   transform: "translate(" + pan.x + "px," + pan.y + "px) scale(" + scale + ")",
                 }}
               >
@@ -400,7 +452,15 @@ export function DashboardPage() {
                   <MonitorIcon />
                   客户端
                 </div>
-                <TopologyPaths lineY={lineY} exitY={exitY} targets={targets} {...highlight} fromClient />
+                <TopologyPaths
+                  lineY={lineY}
+                  exitY={exitY}
+                  targets={targets}
+                  {...highlight}
+                  pending={pending}
+                  dormant={dormant}
+                  fromClient
+                />
                 <div className="topology-column">
                   {sources.map(({ line, rule }, id) => {
                     const style = { top: `${lineY[id]}%` }
@@ -413,7 +473,7 @@ export function DashboardPage() {
                           className="topology-node topology-source unassigned"
                           to={`/forwards?line=${encodeURIComponent(line.id)}${configured ? "" : "&new=1"}`}
                         >
-                          <ServerIcon />
+                          <NodeFlag region={line.region} className="topology-flag" />
                           <span>
                             {line.name}
                             <small>{configured ? "暂无确认监听" : "配置转发"}</small>
@@ -422,21 +482,30 @@ export function DashboardPage() {
                         </Link>
                       )
                     }
-                    const trend =
-                      showLatency && hovered?.source === id && rule.exit.protocol === "TCP"
-                        ? trendData
-                        : null
+                    const protocol = proxyProtocolLabel(line.type)
                     return (
                       <button
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
-                        title={`${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)}`}
+                        title={`${protocol || "请先补齐入口线路类型"} · ${line.region} · ${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
+                        aria-label={[
+                          line.region,
+                          protocol || "线路类型待补齐",
+                          line.name,
+                          rule.address,
+                          rule.status,
+                          rule.exit.name,
+                          showLatency && labels[id].description,
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                         style={style}
                         aria-pressed={source === id}
                         disabled={
                           busy ||
                           !rule.enabled ||
-                          (destination !== null && !eligible(rule, exits[destination]))
+                          !protocol ||
+                          (destination !== null && !eligible(rule, exits[destination], line))
                         }
                         data-linked={highlight.destination === targets[id]}
                         onPointerEnter={(event) => {
@@ -450,103 +519,93 @@ export function DashboardPage() {
                             : (setSelectedRev(revision), setSource(source === id ? null : rule.id))
                         }
                       >
-                        <ServerIcon />
+                        <NodeFlag region={line.region} className="topology-flag" />
                         <span>
                           {line.name}
                           <small>{rule.address}</small>
                           <small className="compact-port">
                             :{line.listenPort === rule.port ? line.entryPort : rule.port}
                           </small>
-                          {showLatency && (
-                            <small className="route-latency">
-                              {rule.exit.protocol === "TCP"
-                                ? latencyText(latency(line, rule.exit, time))
-                                : "UDP · —"}
-                              {trend && (
-                                <svg viewBox="0 0 60 14" aria-label="近一小时延迟趋势">
-                                  <path
-                                    stroke="currentColor"
-                                    fill="none"
-                                    d={trend.points
-                                      .map(({ delay }, i) => {
-                                        if (delay === null) return ""
-                                        const y =
-                                          12 -
-                                          (10 * (delay - trend.summary.minMs!)) /
-                                            Math.max(1, trend.summary.maxMs! - trend.summary.minMs!)
-                                        return (
-                                          (i === 0 || trend.points[i - 1].delay === null ? "M" : "L") +
-                                          i +
-                                          " " +
-                                          y
-                                        )
-                                      })
-                                      .join(" ")}
-                                  />
-                                </svg>
-                              )}
-                            </small>
-                          )}
+                          {rule.status && <small className="topology-note">{rule.status}</small>}
                         </span>
                       </button>
                     )
                   })}
                 </div>
-                <TopologyPaths lineY={lineY} exitY={exitY} targets={targets} {...highlight} />
-                <div className="topology-exits">
-                  {exits.map(({ id: nodeId, name, region, provider, first, count, host, port }, id) => (
-                    <Fragment key={nodeId}>
-                      {first && (
-                        <button
-                          className="topology-region"
-                          aria-expanded={!collapsed.includes(region)}
-                          onClick={() => {
-                            setCollapsed(
-                              collapsed.includes(region)
-                                ? collapsed.filter((r) => r !== region)
-                                : [...collapsed, region],
-                            )
-                            if (destination !== null && exits[destination].region === region)
-                              setDestination(null)
-                            fit()
-                          }}
-                        >
-                          <NodeFlag region={region} className="size-4" />
-                          {region}
-                          <span>{count}</span>
-                          <ChevronDownIcon className="size-3" />
-                        </button>
-                      )}
-                      {!collapsed.includes(region) && (
-                        <button
-                          className="topology-node topology-exit disabled:opacity-40"
-                          title={`${name} · ${endpoint(host, port)}`}
-                          aria-pressed={destination === id}
-                          disabled={
-                            busy ||
-                            exits[id].protocol !== "TCP" ||
-                            (source !== null && !eligible(sources[source].rule!, exits[id]))
-                          }
-                          data-active={targets.includes(id)}
-                          data-linked={highlight.source !== null && targets[highlight.source] === id}
-                          onPointerEnter={(event) => {
-                            if (event.pointerType === "mouse" && targets.includes(id))
-                              setHovered({ source: null, destination: id })
-                          }}
-                          onPointerLeave={() => setHovered(null)}
-                          onClick={() =>
-                            source !== null
-                              ? switchExit(sources[source].rule!.id, nodeId)
-                              : (setSelectedRev(revision),
-                                setDestination(destination === id ? null : nodeId))
-                          }
-                        >
-                          <span className="truncate">{name}</span>
-                          <small className="truncate">{provider}</small>
-                        </button>
-                      )}
-                    </Fragment>
-                  ))}
+                <TopologyPaths
+                  lineY={lineY}
+                  exitY={exitY}
+                  targets={targets}
+                  {...highlight}
+                  pending={pending}
+                  dormant={dormant}
+                  labels={showLatency ? labels : undefined}
+                />
+                <div className="topology-exits" style={{ height: exitHeight }}>
+                  {exits.map(
+                    ({ id: nodeId, name, region, provider, first, count, host, port }, id) => (
+                      <Fragment key={nodeId}>
+                        {first && (
+                          <button
+                            className="topology-region"
+                            aria-expanded={!collapsed.includes(region)}
+                            onClick={() => {
+                              setCollapsed(
+                                collapsed.includes(region)
+                                  ? collapsed.filter((r) => r !== region)
+                                  : [...collapsed, region],
+                              )
+                              if (destination !== null && exits[destination].region === region)
+                                setDestination(null)
+                              fit()
+                            }}
+                          >
+                            {collapsed.includes(region) && (
+                              <NodeFlag region={region} className="size-4" />
+                            )}
+                            {region}
+                            <span>{count}</span>
+                            <ChevronDownIcon className="size-3" />
+                          </button>
+                        )}
+                        {!collapsed.includes(region) && (
+                          <button
+                            className="topology-node topology-exit disabled:opacity-40"
+                            title={`${name} · ${proxyProtocolLabel(exits[id].ipType) || "请先补齐落地线路类型"} · ${endpoint(host, port)}`}
+                            aria-pressed={destination === id}
+                            disabled={
+                              busy ||
+                              !sources.some(
+                                ({ rule, line }, i) =>
+                                  (source === null || i === source) &&
+                                  rule?.enabled &&
+                                  eligible(rule, exits[id], line),
+                              )
+                            }
+                            data-active={targets.includes(id)}
+                            data-linked={
+                              highlight.source !== null && targets[highlight.source] === id
+                            }
+                            onPointerEnter={(event) => {
+                              if (event.pointerType === "mouse" && targets.includes(id))
+                                setHovered({ source: null, destination: id })
+                            }}
+                            onPointerLeave={() => setHovered(null)}
+                            onClick={() =>
+                              source !== null
+                                ? switchExit(sources[source].rule!.id, nodeId)
+                                : (setSelectedRev(revision),
+                                  setDestination(destination === id ? null : nodeId))
+                            }
+                          >
+                            <NodeFlag region={region} className="size-4 shrink-0" />
+                            <span className="truncate">{name}</span>
+                            <small className="truncate">{provider}</small>
+                          </button>
+                        )}
+                      </Fragment>
+                    ),
+                  )}
                 </div>
               </div>
             </div>
@@ -554,11 +613,13 @@ export function DashboardPage() {
           {lines.length > 0 && exits.length > 0 && (
             <div className="topology-hint" aria-live="polite">
               {source !== null
-                ? `${sources[source].line.name} ${sources[source].rule?.address} · 选择新的落地节点`
+                ? `${sources[source].line.name} ${sources[source].rule?.address} · 选择同类型落地，换址将断开当前连接`
                 : destination !== null
-                  ? `${exits[destination].name} · 选择要接入的线路`
-                  : active.length
-                    ? "点击入口线路，再选择落地节点"
+                  ? `${exits[destination].name} · 选择同类型入口，换址将断开当前连接`
+                  : sources.some((s) => s.rule)
+                    ? sources.some(({ line, rule }) => rule && !proxyProtocolLabel(line.type))
+                      ? "未分类的线路请先补齐线路类型，现有转发不受影响"
+                      : "点击入口线路，再选择同类型落地节点"
                     : "点击入口线路配置转发规则"}
               {(source !== null || destination !== null) && (
                 <button className="text-foreground hover:underline" onClick={clearSelection}>
@@ -568,101 +629,6 @@ export function DashboardPage() {
             </div>
           )}
         </div>
-        <dl className="topology-metrics">
-          {metrics.map(({ label, value }) => (
-            <div key={label}>
-              <dt>{label}</dt>
-              <dd>{value}</dd>
-            </div>
-          ))}
-        </dl>
-      </section>
-
-      <section className="rounded-xl border bg-card text-card-foreground">
-        <div className="flex flex-wrap items-center gap-2 p-4 @xl/main:px-5">
-          <h2 className="mr-auto text-base font-semibold">转发列表</h2>
-          <Button size="sm" variant="ghost" nativeButton={false} render={<Link to="/forwards" />}>
-            管理转发
-            <ArrowUpRightIcon />
-          </Button>
-          <div className="relative w-full @md/main:w-48 @xl/main:w-56">
-            <SearchIcon className="absolute top-2 left-2.5 size-4 text-muted-foreground" />
-            <Input
-              type="search"
-              className="pl-8 text-sm"
-              placeholder="搜索线路或节点"
-              aria-label="搜索线路或节点"
-              value={search}
-              onChange={(event) => setSearch(event.target.value)}
-            />
-          </div>
-        </div>
-        <Table>
-          <TableHeader className="border-t bg-muted/50 [&_th]:text-xs [&_th]:text-muted-foreground">
-            <TableRow>
-              <TableHead className="pl-4 @xl/main:pl-5">入口线路</TableHead>
-              <TableHead className="hidden @4xl/main:table-cell">入口地址 / 监听</TableHead>
-              <TableHead>落地节点</TableHead>
-              <TableHead className="hidden @2xl/main:table-cell">连接数</TableHead>
-              <TableHead className="hidden @3xl/main:table-cell">状态</TableHead>
-              <TableHead className="pr-4 text-right @xl/main:pr-5">操作</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {filtered.map((route) => {
-              const { id, name, address, exit, enabled, port } = route
-              return (
-                <TableRow key={id} className="text-xs @xl/main:text-sm">
-                  <TableCell className="py-3 pl-4 font-medium @xl/main:pl-5">
-                    <span className="block max-w-24 truncate @sm/main:max-w-44" title={name}>
-                      {name}
-                    </span>
-                    <span className="block text-xs text-muted-foreground @sm/main:hidden">
-                      {route.listener ? address : `:${port}`}
-                    </span>
-                    {route.listener && (
-                      <span className="block text-xs text-muted-foreground @4xl/main:hidden">监听 :{port}</span>
-                    )}
-                    {!enabled && (
-                      <span className="block text-xs text-muted-foreground @3xl/main:hidden">
-                        已停用
-                      </span>
-                    )}
-                    <div className="hidden max-w-44 truncate text-xs text-muted-foreground @sm/main:block @4xl/main:hidden">
-                      {address}
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden font-mono text-xs text-muted-foreground @4xl/main:table-cell">
-                    {address}
-                    {route.listener && <div>监听 {route.listener}</div>}
-                  </TableCell>
-                  <TableCell className="px-1 @sm/main:px-2">
-                    <div className="flex items-center gap-1.5">
-                      <NodeFlag region={exit.region} className="size-4 shrink-0 @xl/main:size-5" />
-                      <span className="max-w-16 truncate @sm/main:max-w-40" title={exit.name}>
-                        {exit.name}
-                      </span>
-                    </div>
-                  </TableCell>
-                  <TableCell className="hidden tabular-nums @2xl/main:table-cell">—</TableCell>
-                  <TableCell className="hidden @3xl/main:table-cell">
-                    <LineStatus rule={route.rule} />
-                  </TableCell>
-                  <TableCell className="pr-4 text-right @xl/main:pr-5">
-                    <ExitPicker rule={route.rule} onSwitched={clearSelection} />
-                  </TableCell>
-                </TableRow>
-              )
-            })}
-            {!filtered.length && (
-              <TableRow>
-                <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
-                  {routes.length ? "未找到匹配的转发规则" : "暂无转发规则"}
-                </TableCell>
-              </TableRow>
-            )}
-          </TableBody>
-        </Table>
       </section>
     </div>
   )

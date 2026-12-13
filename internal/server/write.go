@@ -35,7 +35,9 @@ func (t tx) restore(raw []byte, preview bool) M {
 		fail(409, "RESTORE_NOT_EMPTY", "仅允许空配置恢复")
 	}
 	t.exec("SAVEPOINT preview")
+	unclassified := false
 	for _, l := range b.Lines {
+		unclassified = unclassified || proxyType(l.Type) == ""
 		t.addLine(l)
 	}
 	var missing []string
@@ -53,10 +55,14 @@ func (t tx) restore(raw []byte, preview bool) M {
 		fail(422, "COMPAT_GROUP_REQUIRED", "请在备份中补充 compatGroup："+strings.Join(missing, "、"))
 	}
 	for _, x := range b.Exits {
+		unclassified = unclassified || proxyType(x.IPType) == ""
 		t.addExit(x)
 	}
+	if unclassified {
+		warnings = append(warnings, "旧备份含未分类线路或落地，已有转发保持原样，新增或切换前请补齐线路类型")
+	}
 	for _, r := range b.Rules {
-		t.rule(r, nil, false)
+		t.rule(r, nil, restoreRule)
 	}
 	if preview {
 		t.exec("rollback to preview")
@@ -80,7 +86,6 @@ func (t tx) mutate(method, path string, b []byte) M {
 	detail := id
 	var ids []string
 	var retry string
-	force := false
 	catalog := false
 	switch {
 	case method == "POST" && path == "restore":
@@ -105,6 +110,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 						panic(v)
 					}
 				}()
+				x.IPType = requiredProxyType(x.IPType)
 				t.addExit(x)
 			}()
 			ids = append(ids, x.ID)
@@ -138,16 +144,23 @@ func (t tx) mutate(method, path string, b []byte) M {
 		decode(b, &l)
 		detail = l.ID + " " + clean(l.Name, 100)
 		if method == "POST" {
+			l.Type = requiredProxyType(l.Type)
 			t.addLine(l)
 		} else {
 			require(id == l.ID, "编号不可修改")
 			t.validateLine(&l)
-			for _, old := range before.Lines {
-				if old.ID == id && old.Host != l.Host {
-					t.reserved(func(line, h string, r protocol.Route) bool { return line == id || h == l.Host })
-				}
+			var oldType, oldHost string
+			require(t.scan("select type,host from lines where id=?", []any{id}, &oldType, &oldHost), "线路不存在")
+			if l.Type != oldType {
+				l.Type = requiredProxyType(l.Type)
 			}
-			require(t.exec("update lines set name=?,region=?,provider=?,host=?,type=?,expires=?,remark=?,entry_host=?,entry_port=?,listen_port=? where id=?", l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort, id) == 1, "线路不存在")
+			if oldHost != l.Host {
+				t.reserved(func(line, h string, r protocol.Route) bool { return strings.EqualFold(line, id) || h == l.Host })
+			}
+			t.exec("update lines set name=?,region=?,provider=?,host=?,type=?,expires=?,remark=?,entry_host=?,entry_port=?,listen_port=? where id=?", l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort, id)
+			if proxyType(oldType) != proxyType(l.Type) || oldHost != l.Host {
+				t.checkActivePairs(id, "", oldHost != l.Host)
+			}
 		}
 	case kind == "exits" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var x Exit
@@ -155,6 +168,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 		x.validateExit()
 		detail = x.ID + " " + x.Name
 		if method == "POST" {
+			x.IPType = requiredProxyType(x.IPType)
 			t.addExit(x)
 			catalog = x.Protocol == "TCP"
 		} else {
@@ -172,8 +186,18 @@ func (t tx) mutate(method, path string, b []byte) M {
 				}
 				t.reserved(func(_, _ string, r protocol.Route) bool { return r.ID == id })
 			}
+			if old.IPType != x.IPType {
+				x.IPType = requiredProxyType(x.IPType)
+			}
 			catalog = old.Host != x.Host || old.Port != x.Port || old.Protocol != x.Protocol
 			t.exec(`update exits set name=?,region=?,provider=?,host=?,port=?,protocol=?,ip_type=?,expires=?,remark=?,compat_group=?,endpoint_rev=endpoint_rev+?,signature=case when ? then '' else signature end where id=?`, x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group, catalog, catalog, id)
+			if proxyType(old.IPType) != proxyType(x.IPType) || catalog {
+				t.checkActivePairs("", id, catalog)
+			}
+			// 修改共享落地的实际地址时，只让引用它的已启用规则断开旧连接。
+			if old.Host != x.Host || old.Port != x.Port {
+				t.exec("update rules set epoch=epoch+1 where enabled and exit_id=?", id)
+			}
 			if catalog && x.Protocol == "TCP" {
 				t.signExit(id)
 			}
@@ -191,18 +215,16 @@ func (t tx) mutate(method, path string, b []byte) M {
 			}
 		}
 		var a Rule
+		ruleAction := saveRule
 		switch {
 		case method == "POST" && len(parts) == 3 && sub == "switch":
 			var req struct{ ExitID, Mode string }
 			decode(b, &req)
 			a = *old
-			require(req.Mode == "" || req.Mode == "smooth" || req.Mode == "force", "切换模式无效")
+			require(req.Mode == "" || req.Mode == "force", "已取消平滑切换，请刷新页面后重试")
 			a.Exit = req.ExitID
-			force = req.Mode == "force" && *a.Enabled && !strings.EqualFold(a.Exit, old.Exit)
-			action = "平滑切换"
-			if force {
-				action = "强制切换"
-			}
+			ruleAction = switchRule
+			action = "切换落地"
 		case method == "POST" && len(parts) == 3 && sub == "enabled":
 			var req struct{ Enabled *bool }
 			decode(b, &req)
@@ -215,7 +237,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 		default:
 			fail(404, "NOT_FOUND", "接口不存在")
 		}
-		catalog = t.rule(a, old, force)
+		catalog = t.rule(a, old, ruleAction)
 		detail = fmt.Sprintf("%s %s :%d → %s", a.ID, a.Line, a.Port, a.Exit)
 		if old != nil {
 			detail += " 原落地 " + old.Exit
@@ -223,7 +245,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 	default:
 		fail(404, "NOT_FOUND", "接口不存在")
 	}
-	if !(kind == "rules" && catalog) && !force && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
+	if !(kind == "rules" && catalog) && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
 		return M{"revision": t.revision(), "state": "unchanged", "operationId": nil, "deliveries": []any{}}
 	}
 	t.exec("update config_meta set revision=revision+1,catalog_rev=catalog_rev+?", catalog)

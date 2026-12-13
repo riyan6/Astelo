@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.7
+  version: 0.1.0-beta.8
 servers:
 - url: "/api/v1"
 security:
@@ -592,7 +592,7 @@ paths:
               "$ref": "#/components/schemas/Enable"
   "/lines/{id}/enrollment":
     post:
-      summary: 为未绑定的线路生成 10 分钟内一次有效的安装命令
+      summary: 生成首次安装或原机维护命令，复制不改变现有绑定
       parameters:
       - name: id
         in: path
@@ -617,6 +617,10 @@ paths:
               type: object
               additionalProperties: false
               properties:
+                action:
+                  type: string
+                  enum: [redeploy, uninstall]
+                  description: 仅已绑定线路可传，不与 listenPort 同用。省略时生成首次安装命令。
                 listenPort:
                   type: integer
                   description: 仅用于无规则的直连线路
@@ -624,12 +628,12 @@ paths:
                   maximum: 65535
       responses:
         '200':
-          description: 一次性安装命令，不得缓存或记录
+          description: 首次安装返回 10 分钟一次性命令、有效期与监听端口，原机维护仅返回命令。不得缓存或记录
           content:
             application/json:
               schema:
                 type: object
-                required: [command, expiresAt, ports]
+                required: [command]
                 properties:
                   command:
                     type: string
@@ -1034,6 +1038,7 @@ components:
           type: string
         type:
           type: string
+          description: 新增时必填线路类型，仅支持 Shadowsocks 和 Vless；旧备份保留历史值。
       required:
       - id
       - name
@@ -1061,6 +1066,7 @@ components:
           type: string
         ipType:
           type: string
+          description: 新增或导入时必填线路类型，取值与入口 type 相同；旧备份保留历史值。
         compatGroup:
           type: string
         port:
@@ -1079,6 +1085,7 @@ components:
       - port
       - protocol
     Rule:
+      description: 新建、变更路由或重新启用时要求两端代理协议已知且相同，落地须为同兼容组 TCP 节点。
       type: object
       properties:
         id:
@@ -1156,9 +1163,9 @@ components:
         mode:
           type: string
           enum:
-          - smooth
           - force
-          default: smooth
+          default: force
+          description: 仅为兼容已传 force 的客户端。实际目标切换会断开旧连接。
       required:
       - exitId
     Enable:

@@ -1,17 +1,31 @@
 import { useState } from "react"
 import { ArrowLeftRightIcon, RefreshCwIcon, ArrowDownNarrowWideIcon } from "lucide-react"
 import { toast } from "sonner"
-import { eligible, endpoint, ingress, useNetwork, type ForwardRule } from "@/lib/network"
+import {
+  eligible,
+  endpoint,
+  ingress,
+  proxyProtocolLabel,
+  useNetwork,
+  type ForwardRule,
+} from "@/lib/network"
 import { latency, latencyText, refreshSamples, useSampleTime } from "@/lib/latency"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "./ui/sheet"
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetHeader,
+  SheetTitle,
+  SheetTrigger,
+} from "./ui/sheet"
 
 export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched?: () => void }) {
   const { lines, exits, switchExit, revision, busy, lineStates } = useNetwork()
   const line = lines.find((item) => item.id === rule.lineId)!
-  const [force, setForce] = useState(false)
+  const protocol = proxyProtocolLabel(line.type)
   const [rev, setRev] = useState(revision)
   const applied = lineStates
     .find((s) => s.lineId === rule.lineId)
@@ -22,7 +36,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
   const time = useSampleTime()
   const matches = open
     ? exits
-        .filter((x) => eligible(rule, x))
+        .filter((x) => eligible(rule, x, line))
         .filter((exit) =>
           [exit.region, exit.name, exit.provider, endpoint(exit.host, exit.port)].some((v) =>
             v.toLowerCase().includes(search.trim().toLowerCase()),
@@ -45,7 +59,6 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
         setOpen(next)
         if (next) {
           setSearch("")
-          setForce(false)
           setRev(revision)
         }
       }}
@@ -64,15 +77,16 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           <SheetTitle>切换落地</SheetTitle>
           <SheetDescription className="break-all">
             {line.name} · {ingress(line, rule.port)}
-            {line.listenPort && <span className="block">监听 {endpoint(line.host, rule.port)}</span>}
+            {line.listenPort && (
+              <span className="block">监听 {endpoint(line.host, rule.port)}</span>
+            )}
           </SheetDescription>
         </SheetHeader>
         <div className="px-4 pb-3 border-b">
           {rule.enabled && (
-            <label className="flex items-center gap-2 text-xs mb-3">
-              <input type="checkbox" checked={force} onChange={(e) => setForce(e.target.checked)} />
-              强制切换（断开本规则已有连接）
-            </label>
+            <p className="mb-3 text-xs text-muted-foreground">
+              切到不同地址或端口时，本规则的现有连接会断开。
+            </p>
           )}
           <Input
             type="search"
@@ -82,7 +96,9 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
             onChange={(e) => setSearch(e.target.value)}
           />
           <div className="flex items-center mt-3 gap-1">
-            <span className="text-xs text-muted-foreground mr-auto">TCP 延迟 · {rule.compatGroup}</span>
+            <span className="text-xs text-muted-foreground mr-auto">
+              {protocol || "类型待补齐"} · {rule.compatGroup}
+            </span>
             <Button
               size="sm"
               variant={sorted ? "secondary" : "ghost"}
@@ -99,7 +115,15 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           </div>
         </div>
         <div className="min-h-0 overflow-y-auto p-2">
-          {!matches.length && <p className="text-center p-6 text-muted-foreground">没有匹配的节点</p>}
+          {!matches.length && (
+            <p className="text-center p-6 text-muted-foreground">
+              {!protocol
+                ? "请在线路管理中补齐此入口的线路类型"
+                : search.trim()
+                  ? "没有匹配的节点"
+                  : "没有同类型、同兼容组的 TCP 落地"}
+            </p>
+          )}
           {groups.map((region) => (
             <section key={region}>
               {region && (
@@ -119,7 +143,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
                       className="flex w-full items-center gap-2 text-left p-2 rounded-lg hover:bg-muted disabled:bg-muted enabled:cursor-pointer"
                       onClick={async () => {
                         try {
-                          await switchExit(rule, exit, force, rev)
+                          await switchExit(rule, exit, rev)
                           setOpen(false)
                           onSwitched?.()
                         } catch (err) {
@@ -135,7 +159,9 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
                         </span>
                       </span>
                       {applied?.exitId === exit.id && <span className="text-xs">上次确认</span>}
-                      {current && <span className="text-xs text-muted-foreground shrink-0">期望</span>}
+                      {current && (
+                        <span className="text-xs text-muted-foreground shrink-0">期望</span>
+                      )}
                       <span className="text-xs tabular-nums shrink-0">
                         {exit.protocol === "TCP" ? latencyText(value) : "UDP · —"}
                       </span>

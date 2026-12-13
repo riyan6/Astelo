@@ -247,13 +247,22 @@ func (t tx) reserved(conflict func(line, host string, r protocol.Route) bool) {
 		}
 	})
 }
-func (t tx) rule(a Rule, old *Rule, force bool) bool {
+
+type ruleWrite int
+
+const (
+	saveRule ruleWrite = iota
+	switchRule
+	restoreRule
+)
+
+func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	require(protocol.ID.MatchString(a.ID) && a.Enabled != nil && a.Port > 0 && a.Port <= 65535, "规则编号、启用状态或端口无效")
 	a.Remark = clean(a.Remark, 500)
 	a.Group = strings.ToLower(strings.TrimSpace(a.Group))
-	var host, group, proto, sig string
+	var host, group, proto, sig, lineType, exitType string
 	var fixed int
-	require(t.scan("select id,host,listen_port from lines where id=?", []any{a.Line}, &a.Line, &host, &fixed) && t.scan("select id,compat_group,protocol,signature from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig), "线路或落地不存在")
+	require(t.scan("select id,host,listen_port,type from lines where id=?", []any{a.Line}, &a.Line, &host, &fixed, &lineType) && t.scan("select id,compat_group,protocol,signature,ip_type from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig, &exitType), "线路或落地不存在")
 	if fixed != 0 && a.Port != fixed {
 		fail(422, "LISTEN_PORT_MISMATCH", fmt.Sprintf("该线路的固定监听端口为 %d", fixed))
 	}
@@ -270,6 +279,14 @@ func (t tx) rule(a Rule, old *Rule, force bool) bool {
 	if moving && (*old.Enabled || *a.Enabled) {
 		fail(409, "DRAIN_REQUIRED", "请先停用并等待撤下确认")
 	}
+	// 旧库可以继续转发、改备注或撤下；任何新路由、重新启用或首次补签须明确匹配。
+	if action == restoreRule {
+		if *a.Enabled {
+			checkPair(lineType, exitType, true)
+		}
+	} else if action == switchRule || old == nil || moving || old.Exit != a.Exit || old.Port != a.Port || (*a.Enabled && (!*old.Enabled || sig == "")) {
+		checkPair(lineType, exitType, false)
+	}
 	t.reserved(func(line, h string, r protocol.Route) bool {
 		if strings.EqualFold(a.ID, r.Rule) {
 			return moving || old == nil || line != a.Line
@@ -284,11 +301,17 @@ func (t tx) rule(a Rule, old *Rule, force bool) bool {
 	if old == nil {
 		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group) values(?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group)
 	} else {
-		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, force || (*old.Enabled && (!*a.Enabled || old.Port != a.Port)), a.ID)
+		// 切换接口和编辑表单共用此处。不同落地编号可能指向同一端点。
+		changedTarget := old.Exit != a.Exit && t.scan(`select 1 from exits a join exits b
+			on a.id=? and b.id=? where a.host<>b.host or a.port<>b.port`, []any{old.Exit, a.Exit}, new(int))
+		disconnect := *old.Enabled && (!*a.Enabled || old.Port != a.Port || changedTarget)
+		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, disconnect, a.ID)
 	}
 
 	// 老版本中未签名的落地只在明确保存启用的规则时处理，不在升级时批量激活。
 	if *a.Enabled && sig == "" {
+		// 补签会同时激活所有引用该落地的启用规则，必须逐一校验。
+		t.checkActivePairs("", a.Exit, true)
 		t.signExit(a.Exit)
 		return true
 	}

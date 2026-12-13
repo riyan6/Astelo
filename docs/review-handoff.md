@@ -2,7 +2,7 @@
 
 ## 交付范围
 
-Go 单模块的管理服务和入口 Agent、SQLite 初始迁移、已有 React 页面真实接入、保存落地时签名、TCP 平滑与强制切换、运行回执、操作日志、配置备份恢复、入口 TCP 延迟与手动刷新。未部署公网。请先读 [架构](architecture.md)、[测试记录](test-report.md) 与 [部署](deployment.md)。
+Go 单模块的管理服务和入口 Agent、SQLite 初始迁移、已有 React 页面真实接入、保存落地时签名、TCP 强制切换、运行回执、操作日志、配置备份恢复、入口 TCP 延迟与手动刷新。未部署公网。请先读 [架构](architecture.md)、[测试记录](test-report.md) 与 [部署](deployment.md)。
 
 |位置|重点|
 |---|---|

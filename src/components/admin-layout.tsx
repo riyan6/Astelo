@@ -39,7 +39,7 @@ export function AdminLayout() {
       <AppSidebar variant="inset" />
       <SidebarInset className="min-w-0">
         <SiteHeader title={title} />
-        <PendingLines />
+        {!/^\/dashboard\/*$/i.test(pathname) && <PendingLines />}
         {storageError && (
           <p role="alert" className="px-5 pt-4 text-sm text-destructive">
             {storageError}

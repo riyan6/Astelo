@@ -1,4 +1,3 @@
-import { LineStatus } from "@/components/line-status"
 import { ExitPicker } from "@/components/exit-picker"
 import * as React from "react"
 import { Link, useSearchParams } from "react-router-dom"
@@ -20,7 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { endpoint, ingress, newId, useNetwork, type ForwardRule } from "@/lib/network"
+import { eligible, endpoint, ingress, newId, proxyProtocolLabel, sameProtocol, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -31,10 +30,6 @@ export function ForwardsPage() {
   const isMobile = useIsMobile()
   const lineFilter = params.get("line") ?? ""
   const exitFilter = params.get("exit") ?? ""
-  const tcpExits = exits.filter((x) => x.protocol === "TCP")
-  const groups = Array.from(new Set(tcpExits.map((x) => x.compatGroup)))
-  const defaultGroup =
-    tcpExits.find((x) => x.id === exitFilter)?.compatGroup ?? (groups.length === 1 ? groups[0] : "")
   const [status, setStatus] = React.useState("")
   const [search, setSearch] = React.useState("")
   const [editing, setEditing] = React.useState<ForwardRule | null>(null)
@@ -42,9 +37,7 @@ export function ForwardsPage() {
   const [lineId, setLineId] = React.useState(() => params.get("line") ?? "")
   const [exitId, setExitId] = React.useState(() => params.get("exit") ?? "")
   const [rev, setRev] = React.useState(revision)
-  const [group, setGroup] = React.useState(defaultGroup)
-  const groupExits = tcpExits.filter((x) => x.compatGroup === group)
-  const selected = groupExits.find((x) => x.id === exitId)
+  const [groupChoice, setGroup] = React.useState("")
   const [port, setPort] = React.useState("")
   const selectedLine = lines.find((line) => line.id === lineId)
   const fixedPort = selectedLine?.listenPort
@@ -52,17 +45,33 @@ export function ForwardsPage() {
   const [remark, setRemark] = React.useState("")
   const [error, setError] = React.useState("")
 
+  const protocol = proxyProtocolLabel(selectedLine?.type)
+  const tcpExits = exits.filter((x) => x.protocol === "TCP" && sameProtocol(selectedLine, x))
+  const groups = Array.from(new Set(tcpExits.map((x) => x.compatGroup)))
+  const preselected = tcpExits.find((x) => x.id === exitId)
+  const group = groupChoice || preselected?.compatGroup || (groups.length === 1 ? groups[0] : "")
+  const groupExits = tcpExits.filter((x) => x.compatGroup === group)
+  const selected = groupExits.find((x) => x.id === exitId)
+  // 老规则可以原样保留、改备注，但不把旧目标混回可选列表。
+  const original = editing && exits.find((x) => x.id === editing.exitId)
+  const keepLegacy =
+    !selected && !!editing && !!original && editing.lineId === lineId &&
+    editing.exitId === exitId && editing.compatGroup === group &&
+    editing.port === (fixedPort ?? Number(port))
+  const canSave = !!selected || keepLegacy
+
   let placeholder = "请选择落地节点"
-  let hint = "同组的 TCP 落地可用于多条转发。"
-  if (!groups.length) {
-    placeholder = "暂无 TCP 落地"
-    hint = "转发仅支持 TCP，请先添加 TCP 落地。"
+  let hint = "仅显示与入口线路类型相同、兼容分组一致的 TCP 落地。"
+  if (!selectedLine) {
+    placeholder = "请先选择入口线路"
+  } else if (!protocol) {
+    placeholder = "请先补录入口的线路类型"
+    hint = "请在「线路管理」编辑入口，选择代理协议。"
+  } else if (!groups.length || (group && !groupExits.length)) {
+    placeholder = "暂无同协议 TCP 落地"
+    hint = "请在落地管理核对线路类型（" + protocol + "）和兼容分组。"
   } else if (!group) {
     placeholder = "请先选择兼容分组"
-    hint = "选择分组后，将显示同组的 TCP 落地。"
-  } else if (!groupExits.length) {
-    placeholder = "本组暂无 TCP 落地"
-    hint = "分组已变更，请重新打开表单。"
   }
 
   function updateParam(key: string, value: string) {
@@ -80,7 +89,7 @@ export function ForwardsPage() {
   function openForm(rule?: ForwardRule) {
     toast.dismiss()
     setRev(revision)
-    setGroup(rule?.compatGroup ?? defaultGroup)
+    setGroup(rule?.compatGroup ?? "")
     setEditing(rule ?? null)
     setLineId(rule?.lineId ?? lineFilter)
     setExitId(rule?.exitId ?? exitFilter)
@@ -93,8 +102,8 @@ export function ForwardsPage() {
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const numericPort = fixedPort ?? Number(port)
-    if (!lines.some((item) => item.id === lineId) || !selected) {
-      setError("请选择有效的入口线路和同组的 TCP 落地")
+    if (!selectedLine || !canSave) {
+      setError("请选择线路类型相同、兼容分组一致的 TCP 落地")
       return
     }
     if (!Number.isInteger(numericPort) || numericPort < 1 || numericPort > 65535) {
@@ -112,8 +121,8 @@ export function ForwardsPage() {
     try {
       if (
         editing?.enabled &&
-        editing.port !== numericPort &&
-        !confirm("修改端口将断开此规则的全部连接，继续吗？")
+        (editing.port !== numericPort || editing.exitId !== exitId) &&
+        !confirm("修改监听端口或切换到不同地址或端口会断开此规则已有连接，继续吗？")
       )
         return
       await saveRule(
@@ -136,6 +145,11 @@ export function ForwardsPage() {
   }
 
   async function changeRule(rule: ForwardRule) {
+    const exit = exits.find((item) => item.id === rule.exitId)
+    if (!rule.enabled && (!exit || !eligible(rule, exit, lines.find((l) => l.id === rule.lineId)))) {
+      toast.error("请先将入口和落地设为相同的线路类型，并检查 TCP 兼容分组。")
+      return
+    }
     if (rule.enabled && !confirm("停用将断开该规则所有连接，离线时将在恢复同步后执行。继续吗？")) return
     try {
       await enable(rule)
@@ -163,6 +177,8 @@ export function ForwardsPage() {
       (!status || (status === "enabled") === rule.enabled) &&
       (!term ||
         [
+          rule.id,
+          rule.compatGroup,
           line?.name,
           line && endpoint(line.host, rule.port),
           line && ingress(line, rule.port),
@@ -190,11 +206,11 @@ export function ForwardsPage() {
 
   function ruleActions(rule: ForwardRule) {
     return (
-      <div className="flex flex-wrap items-center gap-1 @4xl/main:justify-end">
+      <div className="flex items-center justify-end gap-0.5">
         <ExitPicker rule={rule} />
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           title={rule.enabled ? "停用" : "启用"}
           aria-label={rule.enabled ? "停用" : "启用"}
           onClick={() => changeRule(rule)}
@@ -203,7 +219,7 @@ export function ForwardsPage() {
         </Button>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           title="编辑"
           aria-label="编辑"
           onClick={() => openForm(rule)}
@@ -212,7 +228,7 @@ export function ForwardsPage() {
         </Button>
         <Button
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           title="删除"
           aria-label="删除"
           className="text-destructive"
@@ -224,12 +240,8 @@ export function ForwardsPage() {
     )
   }
 
-  function ruleStatus(rule: ForwardRule) {
-    return <LineStatus rule={rule} />
-  }
-
   return (
-    <div className="flex min-w-0 flex-col gap-5 p-3 @xl/main:p-5 @4xl/main:p-6">
+    <div className="flex min-w-0 flex-col p-3 @xl/main:p-4">
       <section className="min-w-0 rounded-xl border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <h2 className="text-base font-semibold">
@@ -330,91 +342,52 @@ export function ForwardsPage() {
             )}
           </div>
         ) : (
-          <>
-            <div className="hidden border-t @4xl/main:block">
-              <Table>
-                <TableHeader className="[&_th]:text-xs [&_th]:text-muted-foreground">
-                  <TableRow className="bg-muted/40">
-                    <TableHead className="pl-4">入口线路 / 监听</TableHead>
-                    <TableHead>落地节点 / 目标地址</TableHead>
-                    <TableHead>协议</TableHead>
-                    <TableHead>状态</TableHead>
-                    <TableHead>备注</TableHead>
-                    <TableHead className="pr-4 text-right">操作</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {visible.map((rule) => {
-                    const line = lines.find((item) => item.id === rule.lineId)
-                    const exit = exits.find((item) => item.id === rule.exitId)
-                    return (
-                      <TableRow key={rule.id}>
-                        <TableCell className="py-4 pl-4">
-                          <div className="font-medium">{line?.name ?? "线路已不存在"}</div>
-                          <div className="mt-1 font-mono text-xs text-muted-foreground">
-                            {line ? ingress(line, rule.port) : "—"}
-                            {line?.listenPort && <div>监听 {endpoint(line.host, rule.port)}</div>}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            {exit && <NodeFlag region={exit.region} className="size-5" />}
-                            <span className="font-medium">{exit?.name ?? "节点已不存在"}</span>
-                          </div>
-                          <div className="mt-1 font-mono text-xs text-muted-foreground">
-                            {exit ? endpoint(exit.host, exit.port) : "—"}
-                          </div>
-                        </TableCell>
-                        <TableCell>{exit?.protocol ?? "—"}</TableCell>
-                        <TableCell>{ruleStatus(rule)}</TableCell>
-                        <TableCell
-                          className="max-w-28 truncate text-muted-foreground"
-                          title={rule.remark}
-                        >
-                          {rule.remark || "—"}
-                        </TableCell>
-                        <TableCell className="pr-4">{ruleActions(rule)}</TableCell>
-                      </TableRow>
-                    )
-                  })}
-                </TableBody>
-              </Table>
-            </div>
-            <div className="border-t @4xl/main:hidden">
-              {visible.map((rule) => {
-                const line = lines.find((item) => item.id === rule.lineId)
-                const exit = exits.find((item) => item.id === rule.exitId)
-                return (
-                  <div key={rule.id} className="space-y-3 border-b p-4 last:border-0">
-                    <div className="flex items-start justify-between gap-3">
-                      <div className="min-w-0">
-                        <div className="truncate text-sm font-medium">
-                          {line?.name ?? "线路已不存在"}
-                        </div>
-                        <div className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                          {line ? ingress(line, rule.port) : "—"}
-                          {line?.listenPort && <div>监听 {endpoint(line.host, rule.port)}</div>}
-                        </div>
-                      </div>
-                      {ruleStatus(rule)}
-                    </div>
-                    <div className="flex items-center gap-2 text-sm">
-                      {exit && <NodeFlag region={exit.region} className="size-5 shrink-0" />}
-                      <span className="font-medium">{exit?.name ?? "节点已不存在"}</span>
-                      <span className="text-xs text-muted-foreground">{exit?.protocol}</span>
-                    </div>
-                    <div className="break-all font-mono text-xs text-muted-foreground">
-                      {exit ? endpoint(exit.host, exit.port) : "—"}
-                    </div>
-                    {rule.remark && (
-                      <div className="break-words text-xs text-muted-foreground">{rule.remark}</div>
-                    )}
-                    {ruleActions(rule)}
-                  </div>
-                )
-              })}
-            </div>
-          </>
+          <div className="overflow-hidden rounded-b-xl border-t">
+            <Table className="text-[13px] tabular-nums [&_td]:py-1.5">
+              <TableHeader className="bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
+                <TableRow>
+                  <TableHead className="pl-4">入口线路</TableHead>
+                  <TableHead>入口地址</TableHead>
+                  <TableHead>入口端口</TableHead>
+                  <TableHead>监听端口</TableHead>
+                  <TableHead>落地节点</TableHead>
+                  <TableHead>地区</TableHead>
+                  <TableHead>落地地址</TableHead>
+                  <TableHead>目标端口</TableHead>
+                  <TableHead>协议</TableHead>
+                  <TableHead>兼容分组</TableHead>
+                  <TableHead>备注</TableHead>
+                  <TableHead>规则编号</TableHead>
+                  <TableHead className="sticky right-0 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((rule) => {
+                  const line = lines.find((item) => item.id === rule.lineId)
+                  const exit = exits.find((item) => item.id === rule.exitId)
+                  const mapped = line?.listenPort === rule.port
+                  const host = mapped ? line.entryHost : line?.host
+                  return (
+                    <TableRow key={rule.id}>
+                      <TableCell className="max-w-40 truncate pl-4 font-medium" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
+                      <TableCell className="max-w-48 truncate" title={host}>{host || "—"}</TableCell>
+                      <TableCell>{mapped ? line.entryPort : rule.port}</TableCell>
+                      <TableCell title={line && endpoint(line.host, rule.port)}>{rule.port}</TableCell>
+                      <TableCell className="max-w-40 truncate font-medium" title={exit?.name}>{exit?.name ?? "节点已不存在"}</TableCell>
+                      <TableCell>{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
+                      <TableCell className="max-w-48 truncate" title={exit?.host}>{exit?.host ?? "—"}</TableCell>
+                      <TableCell>{exit?.port ?? "—"}</TableCell>
+                      <TableCell>{exit?.protocol ?? "—"}</TableCell>
+                      <TableCell className="max-w-32 truncate" title={rule.compatGroup}>{rule.compatGroup}</TableCell>
+                      <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
+                      <TableCell className="max-w-32 truncate font-mono text-xs text-muted-foreground" title={rule.id}>{rule.id}</TableCell>
+                      <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
+                    </TableRow>
+                  )
+                })}
+              </TableBody>
+            </Table>
+          </div>
         )}
       </section>
       <Drawer open={open} onOpenChange={closeDrawer} swipeDirection={isMobile ? "down" : "right"}>
@@ -436,6 +409,10 @@ export function ForwardsPage() {
                 disabled={editing?.enabled}
                 value={lineId}
                 onChange={(e) => {
+                  const nextLine = lines.find((l) => l.id === e.target.value)
+                  const target = exits.find((x) => x.id === exitId)
+                  if (!target || !sameProtocol(nextLine, target)) setExitId("")
+                  setGroup("")
                   setLineId(e.target.value)
                   setError("")
                 }}
@@ -444,7 +421,7 @@ export function ForwardsPage() {
                 <option value="">请选择入口线路</option>
                 {lines.map((line) => (
                   <option key={line.id} value={line.id}>
-                    {line.name} · {ingress(line)}
+                    {line.name} · {proxyProtocolLabel(line.type) || "类型待补录"} · {ingress(line)}
                   </option>
                 ))}
               </select>
@@ -480,13 +457,14 @@ export function ForwardsPage() {
                 className={selectClass}
                 required
                 value={group}
-                disabled={editing?.enabled}
+                disabled={editing?.enabled || !protocol}
                 onChange={(e) => {
                   setGroup(e.target.value)
                   setExitId("")
                 }}
               >
-                <option value="">{groups.length ? "请选择分组" : "暂无 TCP 分组"}</option>
+                <option value="">{!lineId ? "请先选择入口线路" : groups.length ? "请选择分组" : "暂无 TCP 分组"}</option>
+                {group && !groups.includes(group) && <option value={group}>{group}（原分组）</option>}
                 {groups.map((g) => (
                   <option key={g}>{g}</option>
                 ))}
@@ -496,15 +474,15 @@ export function ForwardsPage() {
                 id="forward-exit"
                 className={selectClass}
                 value={selected?.id ?? ""}
-                disabled={!group}
+                disabled={!group || !groupExits.length}
                 aria-describedby="forward-exit-hint"
                 onChange={(e) => setExitId(e.target.value)}
-                required
+                required={!keepLegacy}
               >
-                <option value="">{placeholder}</option>
+                <option value="">{keepLegacy && original ? "沿用原落地：" + original.name : placeholder}</option>
                 {groupExits.map((exit) => (
                   <option key={exit.id} value={exit.id}>
-                    {exit.name} · {endpoint(exit.host, exit.port)} · TCP
+                    {exit.name} · {endpoint(exit.host, exit.port)} · {protocol} · TCP
                   </option>
                 ))}
               </select>
@@ -513,8 +491,8 @@ export function ForwardsPage() {
                 role="status"
                 className="break-words text-xs leading-5 text-muted-foreground"
               >
-                {hint}
-                {!groups.length && (
+                {keepLegacy && "原规则可改备注，不可按旧分类重新转发。"}{hint}
+                {protocol && !groups.length && (
                   <Link to="/exits" className="ml-1 underline underline-offset-2">
                     查看落地管理
                   </Link>
@@ -537,7 +515,7 @@ export function ForwardsPage() {
             )}
           </form>
           <DrawerFooter>
-            <Button type="submit" disabled={busy || !selected || !!conflict} form="forward-form">
+            <Button type="submit" disabled={busy || !canSave || !!conflict} form="forward-form">
               保存
             </Button>
             <DrawerClose render={<Button type="button" variant="outline" />}>取消</DrawerClose>

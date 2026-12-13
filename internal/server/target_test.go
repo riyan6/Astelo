@@ -28,14 +28,14 @@ func TestTargetLifecycle(t *testing.T) {
 		t.Fatal("accepted invalid key")
 	}
 	exit := func(id, host string) []byte {
-		return encode(M{"id": id, "host": host, "name": id, "port": 443, "region": "日本", "protocol": "TCP", "compatGroup": "jp"})
+		return encode(M{"id": id, "host": host, "name": id, "port": 443, "region": "日本", "protocol": "TCP", "ipType": "VLESS", "compatGroup": "jp"})
 	}
 	rule := func(id string, enabled bool) []byte {
 		return encode(M{"id": "R", "lineId": "L", "exitId": id, "port": 12345, "enabled": enabled, "compatGroup": "jp"})
 	}
 	var original protocol.Target
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", encode(M{"id": "L", "name": "line", "region": "日本", "host": "entry.example"}))
+		x.mutate("POST", "lines", encode(M{"id": "L", "name": "line", "region": "日本", "type": "VLESS", "host": "entry.example"}))
 		x.mutate("POST", "exits", exit("A", "a.example"))
 		original = x.targets()[0]
 		if !original.Approved(pub) {
@@ -58,8 +58,8 @@ func TestTargetLifecycle(t *testing.T) {
 			t.Fatal("rejected edit damaged previous exit")
 		}
 		x.mutate("POST", "exits/import", encode(M{"items": []M{
-			{"name": "B", "id": "B", "host": "b.example", "port": 443, "protocol": "TCP", "region": "日本", "compatGroup": "jp"},
-			{"name": "C", "id": "C", "host": "c.example", "port": 443, "protocol": "TCP", "region": "日本", "compatGroup": "jp"},
+			{"name": "B", "id": "B", "host": "b.example", "port": 443, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "compatGroup": "jp"},
+			{"name": "C", "id": "C", "host": "c.example", "port": 443, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "compatGroup": "jp"},
 		}}))
 		if !x.targets()[1].Approved(pub) || !x.targets()[2].Approved(pub) {
 			t.Fatal("incomplete import")

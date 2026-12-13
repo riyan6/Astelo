@@ -13,10 +13,11 @@ import (
 )
 
 func releaseFixture(t *testing.T) {
-	tag, sha := protocol.BuildVersion, protocol.InstallerSHA256
-	t.Cleanup(func() { protocol.BuildVersion, protocol.InstallerSHA256 = tag, sha })
+	tag, sha, agent := protocol.BuildVersion, protocol.InstallerSHA256, protocol.AgentUpgradeSHA256
+	t.Cleanup(func() { protocol.BuildVersion, protocol.InstallerSHA256, protocol.AgentUpgradeSHA256 = tag, sha, agent })
 	protocol.BuildVersion = "v0.1.0-beta.6"
 	protocol.InstallerSHA256 = strings.Repeat("a", 64)
+	protocol.AgentUpgradeSHA256 = strings.Repeat("b", 64)
 }
 
 func installationCode(t *testing.T, command string) string {
@@ -35,8 +36,8 @@ func TestEnrollment(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L","name":"test'; untrusted","region":"日本","host":"vps.example","entryHost":"external.example","entryPort":35896,"listenPort":18986}`))
-		x.mutate("POST", "lines", []byte(`{"id":"M","name":"direct","region":"日本","host":"other.example"}`))
+		x.mutate("POST", "lines", []byte(`{"id":"L","name":"test'; untrusted","region":"日本","type":"VLESS","host":"vps.example","entryHost":"external.example","entryPort":35896,"listenPort":18986}`))
+		x.mutate("POST", "lines", []byte(`{"id":"M","name":"direct","region":"日本","type":"VLESS","host":"other.example"}`))
 	})
 	h := s.Handler()
 	var cookie *http.Cookie
@@ -79,6 +80,7 @@ func TestEnrollment(t *testing.T) {
 		}
 		return installationCode(t, cmd)
 	}
+	call(path, `{"action":"uninstall"}`, csrf, "", match, s.Origin, 409)
 	old := issue()
 	code := issue()
 	const exchange = "/agent/v1/enroll"
@@ -95,6 +97,22 @@ func TestEnrollment(t *testing.T) {
 	call(exchange, "{}", "", "Bearer "+code, "", "", 401)
 	call(exchange+"/plan", "{}", "", "Bearer "+code, "", "", 401)
 	call(path, "{}", csrf, "", match, s.Origin, 409)
+	call(path, `{"action":"rebind"}`, csrf, "", match, s.Origin, 422)
+	call(path, `{"action":"uninstall","listenPort":22}`, csrf, "", match, s.Origin, 422)
+	fingerprint := protocol.Hash([]byte(fmt.Sprintln(data["lineUid"]) + fmt.Sprintln(data["bindingId"])))
+	for _, action := range []string{"redeploy", "uninstall", "redeploy"} {
+		body := fmt.Sprintf(`{"action":"%s"}`, action)
+		result := call(path, body, csrf, "", match, s.Origin, 200)
+		cmd := result["command"].(string)
+		if len(result) != 1 || !strings.Contains(cmd, protocol.AgentUpgradeSHA256) || !strings.Contains(cmd, "/upgrade-agent.sh") || !strings.HasSuffix(cmd, `sha256sum -c - && bash "$tmp" `+action+" "+fingerprint+")") {
+			t.Fatal("invalid maintenance command")
+		}
+		for _, private := range []string{code, data["token"].(string), data["bindingId"].(string), data["lineUid"].(string), "untrusted"} {
+			if strings.Contains(cmd, private) {
+				t.Fatal("unexpected identity or input in command")
+			}
+		}
+	}
 	verify(t, s, "", func(x tx) {
 		var n int
 		x.scan("select count(*) from idempotency", nil, &n)
@@ -115,7 +133,7 @@ func TestEnrollmentScope(t *testing.T) {
 	releaseFixture(t)
 	s := database(t)
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L","host":"vps.example","region":"日本","name":"direct"}`))
+		x.mutate("POST", "lines", []byte(`{"id":"L","host":"vps.example","region":"日本","type":"VLESS","name":"direct"}`))
 	})
 	issue := func(body, want string) string {
 		var code string
@@ -140,7 +158,7 @@ func TestEnrollmentScope(t *testing.T) {
 	verify(t, s, "INVALID_ENROLLMENT", func(x tx) { x.redeem(auth, []byte("{}"), true) })
 	auth = issue(`{"listenPort":12345}`, "")
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "exits", []byte(`{"id":"X","host":"landing.example","region":"日本","protocol":"TCP","name":"exit","compatGroup":"g","port":443}`))
+		x.mutate("POST", "exits", []byte(`{"id":"X","host":"landing.example","region":"日本","protocol":"TCP","ipType":"VLESS","name":"exit","compatGroup":"g","port":443}`))
 	})
 	verify(t, s, "STALE_ENROLLMENT", func(x tx) { x.redeem(auth, []byte("{}"), true) })
 	verify(t, s, "", func(x tx) {

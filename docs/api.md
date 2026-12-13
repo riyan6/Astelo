@@ -9,9 +9,9 @@
 |POST /lines、/exits、/rules|新增完整对象，id 由调用者生成|
 |PUT 或 DELETE /lines/{id}、/exits/{id}、/rules/{id}|全量替换可写字段或删除，删除无正文|
 |POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
-|POST /rules/{id}/switch|exitId 和可选 mode，默认 smooth，force 断开该规则的旧会话|
+|POST /rules/{id}/switch|exitId 必填。已启用规则更换目标主机或端口后断开旧会话|
 |POST /rules/{id}/enabled|enabled 必填布尔|
-|POST /lines/{id}/enrollment|仅未绑定线路，生成一次性安装命令；生成新命令会使旧命令失效|
+|POST /lines/{id}/enrollment|未绑定时生成一次性安装命令；已绑定时生成原机重装或卸载命令|
 |POST /lines/{id}/retry|failedRev 必须是当前失败版本，生成新版本|
 |GET /operations/{id}|查询操作及每条线路的分发结果|
 |GET /logs|可选 beforeId、limit、action、q，按 ID 倒序，每次最多 200 条|
@@ -34,14 +34,18 @@ X-CSRF-Token: <session-token>
 If-Match: "42"
 Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
-{"exitId":"EXIT-02","mode":"smooth"}
+{"exitId":"EXIT-02"}
 ```
 
-只修改目标。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
+仅支持强制切换，旧客户端可继续传 `mode: "force"`；显式传 `smooth` 将返回 422，防止旧客户端误断连接。编辑转发规则或修改共享落地主机、端口也会断开受影响规则的现有连接。仅更名或切换到相同主机和端口不触发断开。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
 资产共有 id、name、region、host、provider、expires、remark。线路另有 type 和可选的固定入口映射。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
 
-## 复制安装命令
+## 复制 Agent 命令
+
+对已绑定的线路，同一路径、会话与请求头，传 `{"action":"redeploy"}` 或 `{"action":"uninstall"}`，不传监听端口。仅返回 `{"command":"…"}`，含发行版本、脚本摘要和绑定指纹，不含凭据，复制不修改绑定或执行操作。仅原机可用。
+
+### 首次安装
 
 管理端 POST /lines/{id}/enrollment 需要同源、管理会话、X-CSRF-Token 和 If-Match。请求体为 `{}`；仅在直连线路没有转发时传 `{"listenPort":18986}` 来指定需要允许的单个监听端口。固定映射使用 listenPort；有规则的直连线路授权已有规则逐个登记的端口，不扩大为连续范围。命令只用于首次安装，不会覆盖在线、离线或已签发尚未连接的绑定，也不会绕过待退役检查。
 
@@ -52,7 +56,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 线路的 host 始终是 Agent 所在 VPS 地址。直连时不填映射字段，每条规则的 port 独立设置。若服务商已把一个外部入口转到 VPS 的固定端口，在同一条线路上填写这三个字段：
 
 ```json
-{"id":"L","name":"专线","region":"日本","host":"vps.example","entryHost":"iepl.example","entryPort":35896,"listenPort":18986}
+{"id":"L","name":"专线","type":"VLESS","region":"日本","host":"vps.example","entryHost":"iepl.example","entryPort":35896,"listenPort":18986}
 ```
 
 客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地仅提交新的 exitId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。固定映射只允许一条规则，停用也保留端口。PUT 线路是完整替换，去掉这三个字段即回到直连，不会改已有监听。备份保留这些可选字段，旧备份按直连恢复。
@@ -65,9 +69,13 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 ## 落地与转发
 
-TCP 落地保存后即可在同组的转发中选用，无需 Agent 在线。新增、导入、恢复或变更端点时，在同一事务内校验并签名。请使用公网 IP 或完整域名；不允许内网、本机、管理地址或已知入口。被策略拒绝时返回 422 TARGET_DENIED，整次写入回滚。Agent 仍须在每次连接时检查解析结果。
+入口的 `type` 与落地的 `ipType` 都表示线路类型（代理协议），新建或批量导入仅支持 Shadowsocks 和 Vless。不区分大小写，兼容旧简称。落地的 `protocol` 仍是 TCP/UDP 传输层，不是代理协议。
 
-旧库里未签名的 TCP 落地也可直接选用，首次提交引用该落地的启用规则时补签；升级、浏览和保存停用规则均不会批量激活。该落地若已被其他启用规则引用，签名同样适用于这些规则。旧版单项确认接口及相关状态字段已移除。
+新建转发（含停用）、切换、改入口、监听端口或分组、重新启用和已启用线路换址均要求两端类型已知且相同，否则返回 422 `PROXY_TYPE_REQUIRED` 或 `PROXY_TYPE_MISMATCH`。旧值不自动分类；升级或向空库恢复旧备份后可保留未分类转发、改备注、停用或删除。可逐端补录，但两端均已分类的启用转发不能改成不同协议。若需整条改协议，先停用，再分别改两端并启用。
+
+TCP 落地保存后即可在同类型且同组的转发中选用，无需 Agent 在线。新增、导入、恢复或变更端点时，在同一事务内校验并签名。请使用公网 IP 或完整域名；不允许内网、本机、管理地址或已知入口。被策略拒绝时返回 422 TARGET_DENIED，整次写入回滚。Agent 仍须在每次连接时检查解析结果。
+
+旧库里未签名的 TCP 落地须确保所有启用关联的线路类型匹配，首次提交引用该落地的启用规则时补签；升级、浏览和保存停用规则均不会批量激活。该落地若已被其他启用规则引用，签名同样适用于这些规则。旧版单项确认接口及相关状态字段已移除。
 
 ## 状态和测量
 

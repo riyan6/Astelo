@@ -1,8 +1,8 @@
-import { Fragment, useState, type FormEvent } from "react"
-import { Link } from "react-router-dom"
+import { useState, type FormEvent } from "react"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
-import { InstallAgent } from "@/components/install-agent"
+import { LineRules } from "@/components/line-rules"
+import { AgentMenu } from "@/components/install-agent"
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -19,6 +19,9 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useIsMobile } from "@/hooks/use-mobile"
 import {
   useNetwork,
+  proxyProtocol,
+  proxyProtocolLabel,
+  proxyProtocols,
   regions,
   newId,
   validateHost,
@@ -30,6 +33,38 @@ import {
 type Node = Line | ExitNode
 const selectClass =
   "h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
+// 旧分类只用于展示，不因修改其他字段而重写。
+function protocolLabel(value: string) {
+  return proxyProtocolLabel(value) || (value ? "旧分类：" + value : "未设置")
+}
+
+function LineTypeField({ value, editing, onChange }: {
+  value: string
+  editing: boolean
+  onChange: (value: string) => void
+}) {
+  const label = protocolLabel(value)
+  const protocol = proxyProtocol(value)
+  const required = !editing || !!protocol
+  return (
+    <div className="grid min-w-0 gap-2">
+      <Label htmlFor="field-type">线路类型{required && " *"}</Label>
+      <select
+        id="field-type"
+        className={selectClass}
+        aria-describedby="type-hint"
+        required={required}
+        value={protocol}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        <option value="" disabled>{required ? "请选择代理协议" : label}</option>
+        {proxyProtocols.map((p) => <option key={p} value={p}>{protocolLabel(p)}</option>)}
+      </select>
+      <p id="type-hint" className="text-xs text-muted-foreground">仅可转发到同协议的 TCP 落地。</p>
+    </div>
+  )
+}
+
 const blankLine = (): Line => ({
   id: "",
   name: "",
@@ -94,14 +129,14 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         "port" in item ? endpoint(item.host, item.port) : item.type,
         "agent" in item ? ingress(item) : "",
         "agent" in item && item.listenPort ? endpoint(item.host, item.listenPort) : "",
+        "port" in item ? item.compatGroup : "",
+        "port" in item ? item.ipType : "",
+        protocolLabel("agent" in item ? item.type : item.ipType),
         item.remark,
       ].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
   )
-  const groups = isLine
-    ? [["", filtered] as const]
-    : Array.from(new Set(filtered.map((item) => item.region))).map(
-        (r) => [r, filtered.filter((item) => item.region === r)] as const,
-      )
+  const [rulesId, setRulesId] = useState("")
+  const rulesLine = isLine && lines.find((line) => line.id === rulesId)
   function edit(item?: Node) {
     toast.dismiss()
     setError("")
@@ -167,7 +202,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               new Set(affected.map((r) => r.lineId)).size +
               " 条线路、" +
               affected.length +
-              " 条规则。新连接将使用修改后的地址，确认修改？",
+              " 条规则。已启用规则的现有连接会断开，重连后使用新地址。确认修改？",
           )
         )
           return
@@ -206,6 +241,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           !["TCP", "UDP"].includes(item.protocol || "")
         )
           throw new Error(`第 ${index + 1} 条数据无效，请检查名称、地区、地址、端口及协议`)
+        const ipType = typeof item.ipType === "string" && proxyProtocol(item.ipType)
+        if (!ipType)
+          throw new Error(`第 ${index + 1} 条数据请在 ipType 填写线路类型：${proxyProtocols.map(proxyProtocolLabel).join("、")}`)
         return {
           id: item.id || newId(),
           name: item.name,
@@ -215,7 +253,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           protocol: item.protocol!,
           compatGroup: item.compatGroup ?? "",
           provider: item.provider || "",
-          ipType: item.ipType || "",
+          ipType,
           expires: item.expires || "",
           remark: item.remark || "",
         }
@@ -235,7 +273,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     }
   }
   return (
-    <div className="flex min-w-0 flex-col gap-5 p-3 @xl/main:p-5 @4xl/main:p-6">
+    <div className="flex min-w-0 flex-col p-3 @xl/main:p-4">
       <div className="overflow-hidden rounded-xl border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex items-baseline gap-2">
@@ -270,7 +308,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               className="h-9 pl-9 text-sm"
               aria-label={`搜索${title}`}
               type="search"
-              placeholder="名称、编号或地址"
+              placeholder="名称、编号、地址或线路类型"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -298,153 +336,105 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
             ))}
           </select>
         </div>
-        <Table className="table-fixed">
-          <TableHeader className="border-t bg-muted/40 [&_th]:text-xs [&_th]:text-muted-foreground">
+        <Table className="text-[13px] tabular-nums [&_td]:py-1.5">
+          <TableHeader className="border-t bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
             <TableRow>
-              <TableHead className="pl-4 @xl/main:w-[37%] @4xl/main:w-[30%]">名称 / 地址</TableHead>
-              <TableHead className="hidden @xl/main:table-cell">
-                {isLine ? "地区 / Agent" : "协议 / IP 类型"}
-              </TableHead>
-              {isLine && <TableHead className="hidden w-24 @4xl/main:table-cell">线路类型</TableHead>}
-              <TableHead className="hidden @4xl/main:table-cell">服务商 / 到期时间</TableHead>
-              <TableHead className="w-14 @xl/main:w-20">规则</TableHead>
-              <TableHead className="w-24 pr-4 text-right">操作</TableHead>
+              {isLine && <TableHead className="pl-4">状态</TableHead>}
+              <TableHead className={isLine ? "" : "pl-4"}>名称</TableHead>
+              {isLine && <TableHead>规则</TableHead>}
+              <TableHead>地区</TableHead>
+              {isLine ? (
+                <>
+                  <TableHead>入口地址</TableHead>
+                  <TableHead>入口端口</TableHead>
+                  <TableHead>监听端口</TableHead>
+                  <TableHead>线路类型</TableHead>
+                </>
+              ) : (
+                <>
+                  <TableHead>落地地址</TableHead>
+                  <TableHead>端口</TableHead>
+                  <TableHead>协议</TableHead>
+                  <TableHead>兼容分组</TableHead>
+                  <TableHead>线路类型</TableHead>
+                </>
+              )}
+              <TableHead>服务商</TableHead>
+              <TableHead>到期时间</TableHead>
+              <TableHead>备注</TableHead>
+              <TableHead className="sticky right-0 z-10 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {groups.map(([group, rows]) => (
-              <Fragment key={group}>
-                {group && (
-                  <TableRow className="bg-muted/25 hover:bg-muted/25">
-                    <TableCell className="px-4 py-2">
-                      <span className="flex items-center gap-2 text-xs text-muted-foreground">
-                        <NodeFlag region={group} className="size-5" />
-                        {group} · {rows.length} 个
+            {filtered.map((item) => {
+              const line = "agent" in item ? item : undefined
+              const refs = line ? rules.filter((rule) => rule.lineId === line.id) : []
+              const state = line && lineStates.find((s) => s.lineId === item.id)
+              const statusLabel = state?.retirementPending ? "待下线"
+                : state?.agentBound && line?.agent === "未安装" ? "待连接" : line?.agent
+              const typeLabel = protocolLabel("agent" in item ? item.type : item.ipType)
+              const directPorts = refs.map((r) => r.port).sort((a,b) => a-b).join(", ")
+              return (
+                <TableRow key={item.id}>
+                  {line && (
+                    <TableCell className="pl-4">
+                      <span className="inline-flex items-center gap-1.5 text-xs" title={state?.retirementPending ? "待确认原入口下线" : statusLabel}>
+                        <span className={`size-1.5 rounded-full ${statusLabel === "在线" ? "bg-emerald-500" : statusLabel === "离线" ? "bg-amber-500" : "bg-muted-foreground/60"}`} />
+                        {statusLabel}
                       </span>
                     </TableCell>
-                    <TableCell className="hidden @xl/main:table-cell" />
-                    <TableCell className="hidden @4xl/main:table-cell" />
-                    <TableCell colSpan={2} />
-                  </TableRow>
-                )}
-                {rows.map((item) => {
-                  const count = rules.filter((rule) =>
-                    isLine ? rule.lineId === item.id : rule.exitId === item.id,
-                  ).length
-                  const state = isLine ? lineStates.find((s) => s.lineId === item.id) : undefined
-                  const agentLabel = "agent" in item && state?.agentBound && item.agent === "未安装"
-                    ? "已绑定，待连接" : "agent" in item ? item.agent : ""
-                  return (
-                    <TableRow key={item.id}>
-                      <TableCell className="overflow-hidden py-3 pl-4">
-                        <div className="truncate font-medium" title={item.name}>
-                          {item.name}
-                        </div>
-                        <div
-                          className="truncate text-xs text-muted-foreground"
-                          title={"port" in item ? endpoint(item.host, item.port) : ingress(item)}
-                        >
-                          {item.id} · {"port" in item ? endpoint(item.host, item.port) : ingress(item)}
-                        </div>
-                        {"agent" in item && item.listenPort && (
-                          <div className="truncate text-xs text-muted-foreground" title={endpoint(item.host, item.listenPort)}>
-                            监听 {endpoint(item.host, item.listenPort)}
-                          </div>
-                        )}
-                        {"port" in item && (
-                          <div className="text-xs text-muted-foreground">
-                            {item.protocol === "UDP"
-                              ? "UDP · 仅登记"
-                              : item.compatGroup + " · TCP"}
-                          </div>
-                        )}
-                        {"agent" in item && (
-                          <div className="mt-1 flex items-center gap-1.5 text-xs text-muted-foreground @xl/main:hidden">
-                            <span
-                              className={`size-1.5 rounded-full ${
-                                item.agent === "在线" ? "bg-emerald-500" : "bg-muted-foreground"
-                              }`}
-                            />
-                            {agentLabel}
-                          </div>
-                        )}
-                        {"agent" in item && state && !state.agentBound && !state.retirementPending && (
-                          <InstallAgent
-                            line={item}
-                            needsPort={!item.listenPort && !count}
-                            revision={revision}
-                            disabled={busy}
-                          />
-                        )}
-                        {state?.retirementPending && (
-                          <span className="block text-xs text-muted-foreground">待确认原入口下线</span>
-                        )}
-                      </TableCell>
-                      <TableCell className="hidden truncate @xl/main:table-cell">
-                        {"agent" in item ? (
-                          <div className="flex items-center gap-2">
-                            <NodeFlag region={item.region} className="size-5" />
-                            <span>{item.region}</span>
-                            <span
-                              className={`size-1.5 rounded-full ${
-                                item.agent === "在线" ? "bg-emerald-500" : "bg-muted-foreground"
-                              }`}
-                            />
-                            <span>{agentLabel}</span>
-                          </div>
-                        ) : (
-                          `${item.protocol} / ${item.ipType || "—"}`
-                        )}
-                      </TableCell>
-                      {"type" in item && (
-                        <TableCell className="hidden truncate @4xl/main:table-cell" title={item.type}>
-                          {item.type || "—"}
-                        </TableCell>
+                  )}
+                  <TableCell className={`max-w-48 truncate font-medium ${line ? "" : "pl-4"}`} title={item.name}>
+                    {item.name}
+                  </TableCell>
+                  {line && (
+                    <TableCell>
+                      <Button variant="outline" size="xs" aria-label={line.name + "线路规则"}
+                        onClick={() => setRulesId(line.id)}>{refs.length ? refs.length + " 条" : "配置"}</Button>
+                    </TableCell>
+                  )}
+                  <TableCell><span className="flex items-center gap-1.5"><NodeFlag region={item.region} className="size-4 shrink-0" />{item.region}</span></TableCell>
+                  {"agent" in item ? (
+                    <>
+                      <TableCell className="max-w-52 truncate" title={item.entryHost || item.host}>{item.entryHost || item.host}</TableCell>
+                      <TableCell className="max-w-32 truncate" title={item.entryPort ? undefined : directPorts}>{item.entryPort || directPorts || "—"}</TableCell>
+                      <TableCell className="max-w-32 truncate" title={item.listenPort ? undefined : directPorts}>{item.listenPort || directPorts || "—"}</TableCell>
+                    </>
+                  ) : (
+                    <>
+                      <TableCell className="max-w-52 truncate" title={item.host}>{item.host}</TableCell>
+                      <TableCell>{item.port}</TableCell>
+                      <TableCell>{item.protocol}</TableCell>
+                      <TableCell className="max-w-36 truncate" title={item.compatGroup}>{item.protocol === "TCP" ? item.compatGroup : "仅登记"}</TableCell>
+                    </>
+                  )}
+                  <TableCell className="max-w-36 truncate" title={typeLabel}>{typeLabel}</TableCell>
+                  <TableCell className="max-w-36 truncate" title={item.provider}>{item.provider || "—"}</TableCell>
+                  <TableCell>{item.expires || "—"}</TableCell>
+                  <TableCell className="max-w-40 truncate text-muted-foreground" title={item.remark}>{item.remark || "—"}</TableCell>
+                  <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">
+                    <div className="flex items-center justify-end gap-0.5">
+                      <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑${item.name}`} onClick={() => edit(item)}><PencilIcon /></Button>
+                      {line ? (
+                        <AgentMenu key={line.id + ":" + state?.agentBound}
+                          line={line}
+                          needsPort={!line.listenPort && !refs.length}
+                          revision={revision}
+                          bound={!!state?.agentBound}
+                          disabled={busy || !state || state.retirementPending}
+                          remove={() => remove(item)}
+                        />
+                      ) : (
+                        <Button size="icon-sm" variant="ghost" title="删除" aria-label={`删除${item.name}`} onClick={() => remove(item)}><Trash2Icon /></Button>
                       )}
-                      <TableCell className="hidden @4xl/main:table-cell">
-                        <div className="truncate" title={item.provider}>
-                          {item.provider || "—"}
-                        </div>
-                        <div className="text-xs text-muted-foreground">
-                          {item.expires || "无到期时间"}
-                        </div>
-                      </TableCell>
-                      <TableCell>
-                        <Link
-                          className="text-primary underline decoration-muted-foreground/40 underline-offset-4 hover:decoration-current"
-                          to={`/forwards?${kind}=${encodeURIComponent(item.id)}${count ? "" : "&new=1"}`}
-                          title={count ? "查看转发规则" : "新增转发规则"}
-                        >
-                          {count ? `${count} 条` : "配置"}
-                        </Link>
-                      </TableCell>
-                      <TableCell className="pr-4">
-                        <div className="flex justify-end gap-1">
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            aria-label={`编辑${item.name}`}
-                            onClick={() => edit(item)}
-                          >
-                            <PencilIcon />
-                          </Button>
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            aria-label={`删除${item.name}`}
-                            onClick={() => remove(item)}
-                          >
-                            <Trash2Icon />
-                          </Button>
-                        </div>
-                      </TableCell>
-                    </TableRow>
-                  )
-                })}
-              </Fragment>
-            ))}
+                    </div>
+                  </TableCell>
+                </TableRow>
+              )
+            })}
           </TableBody>
         </Table>
+        {rulesLine && <LineRules key={rulesLine.id} line={rulesLine} onClose={() => setRulesId("")} />}
         {!filtered.length && (
           <div className="p-10 text-center text-sm text-muted-foreground">
             {items.length ? (
@@ -628,33 +618,15 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                {"agent" in draft ? (
-                  <>
-                    <div className="grid min-w-0 gap-2">
-                      <Label htmlFor="field-type">线路类型</Label>
-                      <Input
-                        id="field-type"
-                        list="line-types"
-                        placeholder="选择或输入"
-                        value={draft.type}
-                        onChange={(event) => setField("type", event.target.value)}
-                      />
-                    </div>
-                    <div className="grid min-w-0 gap-2">
-                      <Label htmlFor="node-status">Agent 状态</Label>
-                      <span>{draft.agent}</span>
-                    </div>
-                  </>
-                ) : (
-                  <div className="grid min-w-0 gap-2">
-                    <Label htmlFor="field-ipType">IP 类型</Label>
-                    <Input
-                      id="field-ipType"
-                      list="ip-types"
-                      placeholder="选择或输入"
-                      value={draft.ipType}
-                      onChange={(event) => setField("ipType", event.target.value)}
-                    />
+                <LineTypeField
+                  editing={editing}
+                  value={"agent" in draft ? draft.type : draft.ipType}
+                  onChange={(value) => setField("agent" in draft ? "type" : "ipType", value)}
+                />
+                {"agent" in draft && (
+                  <div className="grid min-w-0 content-start gap-2">
+                    <Label htmlFor="node-status">Agent 状态</Label>
+                    <span id="node-status" className="flex h-9 items-center">{draft.agent}</span>
                   </div>
                 )}
                 <div className={isLine ? "col-span-2 grid gap-2" : "grid gap-2"}>
@@ -685,7 +657,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                     ))}
                   </datalist>
                   <p className="text-xs text-muted-foreground">
-                    仅填写标识，不要填写密钥。保存后即可在同组转发中选择。
+                    仅填写标识，不要填写密钥。线路类型与分组均相同才可切换。
                   </p>
                 </div>
               )}
@@ -697,17 +669,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   onChange={(event) => setField("remark", event.target.value)}
                 />
               </div>
-              <datalist id="line-types">
-                <option value="IEPL" />
-                <option value="IPLC" />
-                <option value="CN2" />
-                <option value="普通公网" />
-              </datalist>
-              <datalist id="ip-types">
-                <option value="家宽" />
-                <option value="机房" />
-                <option value="原生 IP" />
-              </datalist>
             </form>
           )}
           <DrawerFooter>
@@ -729,13 +690,13 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         <DrawerContent>
           <DrawerHeader>
             <DrawerTitle>批量导入落地</DrawerTitle>
-            <DrawerDescription>粘贴 JSON 数组，编号可省略。地区须为列表中的名称。</DrawerDescription>
+            <DrawerDescription>粘贴 JSON 数组，编号可省略。地区须为列表中的名称。ipType 填写线路类型，protocol 填写 TCP 或 UDP。</DrawerDescription>
           </DrawerHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
             <p className="text-xs text-muted-foreground">示例</p>
             <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
               {
-                '[{"name":"香港节点","region":"中国香港","host":"hk.example.com","port":443,"protocol":"TCP","compatGroup":"group-a"}]'
+                '[{"name":"香港节点","region":"中国香港","host":"hk.example.com","port":443,"protocol":"TCP","ipType":"Vless","compatGroup":"group-a"}]'
               }
             </pre>
             <textarea

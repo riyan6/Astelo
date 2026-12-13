@@ -84,10 +84,10 @@ func TestScale(t *testing.T) {
 	csrf = user["csrfToken"].(string)
 	lines, exits := []server.M{}, []server.M{}
 	for i := range 4 {
-		lines = append(lines, server.M{"id": fmt.Sprint("L", i), "host": fmt.Sprintf("l%d.example", i), "name": "line", "region": "日本"})
+		lines = append(lines, server.M{"id": fmt.Sprint("L", i), "host": fmt.Sprintf("l%d.example", i), "name": "line", "region": "日本", "type": "VLESS"})
 	}
 	for i := range 14 {
-		exits = append(exits, server.M{"id": fmt.Sprint("E", i), "host": fmt.Sprintf("e%d.example", i), "name": "exit", "region": "日本", "protocol": "TCP", "compatGroup": "g", "port": 443})
+		exits = append(exits, server.M{"id": fmt.Sprint("E", i), "host": fmt.Sprintf("e%d.example", i), "name": "exit", "region": "日本", "protocol": "TCP", "ipType": "VLESS", "compatGroup": "g", "port": 443})
 	}
 	l, e := net.Listen("tcp", "127.0.0.1:0")
 	must(e)

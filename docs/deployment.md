@@ -1,14 +1,14 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.7` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.8` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
 ## 一键安装入口
 
-已有 beta.6 管理机不必为了调整已安装入口的同步频率而升级，见[升级入口](#upgrade-agent)。若希望面板生成新版首次安装命令，请按[管理端升级说明](#upgrade-server)升到本版。使用官方发行版和可信 HTTPS，反代应完整转发 `/agent/` 路径及 Authorization 头，不记录请求头和响应正文。
+已有 beta.7 入口无需升级。若希望面板提供原机重装与卸载命令，请按[管理端升级说明](#upgrade-server)升到本版。使用官方发行版和可信 HTTPS，反代应完整转发 `/agent/` 路径及 Authorization 头，不记录请求头和响应正文。
 
-1. 面板保存线路，核对 **Agent 所在 VPS 地址**。在未绑定线路上点 **复制安装命令**。固定映射沿用本地监听端口，直连线路取已有规则端口；直连且还没有规则时，在面板填一个监听端口。
+1. 面板保存线路，核对 **Agent 所在 VPS 地址**。在未绑定线路上点 **更多 → 复制 Agent 部署命令**。固定映射沿用本地监听端口，直连线路取已有规则端口；直连且还没有规则时，在面板填一个监听端口。
 2. 在对应入口机 root Bash 粘贴执行，需 Linux systemd、curl、sha256sum，能访问 GitHub Releases 和管理域名。**不必先运行 install.sh、issue 或传文件。** 命令含 10 分钟有效的单次票据，可能进入终端历史；勿发给别人。重新生成会使本线路旧票失效。
 3. 等待网页显示入口在线、已确认版本，再检查实际转发。无规则时不会凭空开启监听。新增不在本机许可列表的端口仍需在入口机修改 allowedPorts。
 
@@ -23,7 +23,7 @@
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.7/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -55,7 +55,7 @@ bash /root/install.sh agent --yes --bundle /root/binding.json   --listen-ip 192.
 
 - 将示例地址改成实际值。`--listen-ip` 使用本机真实网卡地址，多网卡请显式指定。`--ports` 接受单个端口或一段连续范围，默认 10001–10002。`--deny-ips` 必填，列出管理机及其他入口的 IP，英文逗号分隔。绑定文件须归 root 所有，权限 600 或 400。
 - 正常退出表示本地已提交首份配置。在网页核对入口在线和确认版本。退出码 2 表示 Agent 服务已启动，但 10 秒内尚未确认同步。请先检查管理域名、HTTPS 和 `journalctl -u astelo-agent -n 50`。脚本拒绝覆盖已有文件，不要通过删除状态目录强制重装。同步成功后移除两端临时绑定文件，保留 /etc 下的 token。
-- 在网页保存 TCP 落地，选择同一兼容组并创建转发。直接跳到第 5 节验证平滑与强制切换。
+- 在网页保存 TCP 落地，选择同一兼容组并创建转发。直接跳到第 5 节验证切换与重连。
 
 ## 手动安装（备用）
 
@@ -71,7 +71,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.7
+  tag=v0.1.0-beta.8
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -91,7 +91,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.7-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.8-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -211,8 +211,8 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 | 操作 | 应看到的结果 |
 |---|---|
 | 创建 10001 → A，10002 → A | 入口确认后两个端口均正常监听，实际客户端均可用 |
-| 保持旧连接，平滑切换 10001 → B | 原连接仍走 A，新建连接走 B，10002 不变 |
-| 强制切回 A | 10001 旧连接断开，重连走 A，10002 不受影响 |
+| 将 10001 切换至不同主机或端口 B | 旧连接断开，客户端重连走 B，10002 不变 |
+| 切换至同一实际主机和端口 | 已有连接不需要断开 |
 | 刷新延迟矩阵 | 已授权目标有读数或明确失败原因，TCP 成功不代表业务认证成功 |
 | 在独立测试环境暂停管理服务 | 入口显示最后已提交的行为，恢复后台后继续同步。离线时管理端不能立即止流 |
 
@@ -234,10 +234,19 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 
 ## 7. 备份、升级及恢复
 
+<a id="agent-actions"></a>
+### 已绑定线路：在原机维护 Agent
+
+进入**线路管理 → 更多**。复制只生成命令，不会在 VPS 上执行，也不会撤销绑定。维护命令不包含令牌，执行前会校验脚本摘要和本机绑定指纹。请在原入口机上用 root Bash 执行；操作会中断该机转发，建议选维护窗口。
+
+- **复制 Agent 部署命令**：重装面板对应版本，可修复已停止的原版服务，也可恢复下述卸载操作。保留原配置、监听权限、凭据和同步状态；验证本次管理端同步和本地监听，失败尝试回退。不支持降级或迁移身份。
+- **复制 Agent 卸载命令**：停止并移除 Agent 服务、原版低端口授权和运行程序。不删除配置目录、令牌、状态、用户或历史备份。面板保留绑定，心跳过期后显示离线。保留 `/opt/astelo/.agent-uninstalled` 以便在原机重装。
+- 仅支持默认 systemd 布局。缺少原机身份、状态文件或存在自定义服务覆盖时停止，不自动签发新令牌。转让、回收主机或凭据泄露时，保留身份的卸载不能替代撤销凭据和安全擦除。
+
 <a id="upgrade-agent"></a>
 ### 已有入口：仅更换 Agent
 
-每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）和已同步、已应用配置的运行中 Agent。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，管理端的「复制安装命令」仍下载与管理端同版的 Agent，仅用于新安装。
+每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）和已同步、已应用配置的运行中 Agent。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
 
 入口机 root Bash：
 
@@ -246,7 +255,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.7
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -259,7 +268,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 正常空闲时收到管理端响应后等 5 秒并加 0–199 毫秒抖动。首次上线、应用结果仍可立即同步，异常有退避。正常在线时每分钟发起一轮延迟采样；管理端关闭探测、时钟偏差、网络中断或长任务都可能导致缺测。
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 至 beta.6 升至 beta.7
+### 已有管理机：从 beta.1 至 beta.7 升至 beta.8
 
 适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
@@ -272,7 +281,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.7
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -

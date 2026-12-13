@@ -1,5 +1,8 @@
-入口 Agent 空闲时改为每 5 秒左右同步一次。正常在线时仍每分钟采样一次 TCP 延迟；24 小时图上的 15 分钟是汇总粒度。首次连接和配置结果无需等到下一轮。
+**已部署 beta.7：只需[升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.8/docs/deployment.md#upgrade-server)，刷新页面。无需重新安装或绑定 Agent。**
 
-**已安装入口**：在入口 VPS 执行 [upgrade-agent.sh](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.7/docs/deployment.md#upgrade-agent)，不重绑、不覆盖配置或凭据。重启会中断现有连接，请安排维护窗口。
-
-**已有 beta.6 管理端**：不需要为了改变已有入口的同步间隔升级。若希望面板为新入口生成本版安装命令，可单独[升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.7/docs/deployment.md#upgrade-server)。
+- 仪表盘突出线路、落地和延迟。可从线路或落地开始选择，核对目标后切换。
+- 新建线路和落地时选择 Shadowsocks 或 Vless。新增、改配和重新启用转发时，两端协议须一致且满足 TCP 与兼容组要求。旧规则保留，未标注协议的线路和落地请先补齐协议。
+- 延迟矩阵以入口 Agent 为行、落地为列，可聚焦单个入口。
+- 更换已启用规则的目标主机或端口后，受影响规则的旧连接会断开，客户端需要重连。仅改名或切换到同一端点不会断开。旧客户端显式要求平滑切换时返回 422，避免意外断连。
+- 线路管理支持直接查看规则与切换落地。**更多 → 复制 Agent 部署命令 / 卸载命令**。复制不会执行命令，粘贴到入口机运行才会生效。
+- [原机重装与卸载](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.8/docs/deployment.md#agent-actions)保留原配置、凭据、状态及面板绑定，执行会中断该机转发。仅支持原版 systemd 部署，不用于换机。
