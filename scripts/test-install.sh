@@ -36,9 +36,11 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         c = http.client.HTTPConnection('127.0.0.1', 8080)
         c.request(self.command, self.path, self.rfile.read(int(self.headers.get('Content-Length',0))), dict(self.headers))
         r = c.getresponse()
+        payload = r.read()
         self.send_response(r.status)
+        self.send_header("Content-Length",str(len(payload)))
         self.end_headers()
-        self.wfile.write(r.read())
+        self.wfile.write(payload)
     do_POST = do_GET = forward
 ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
 ctx.load_cert_chain('/opt/astelo/local.crt','/root/local.key')

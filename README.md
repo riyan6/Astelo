@@ -51,7 +51,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.6` 可生成双架构归档和 SHA-256 清单。推送版本标签或将对应的 `release/v*` 分支推进至当前 `main` 后，[发布工作流](.github/workflows/release.yml) 在 Linux 上测试、打包并发布附件，含预发布后缀的标签标记为 Pre-release。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.6` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
 
 ## 开发资料
 
