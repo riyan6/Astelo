@@ -122,6 +122,8 @@ for fixture in 1 2 3 3signer; do
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
+  # Each independent fixture starts twice within the same systemd rate window.
+  systemctl reset-failed astelo-server
   install -m 0755 "$dir/astelo-server" /opt/astelo/astelo-server
   install -m 0644 "$dir/deploy/systemd/astelo-server.service" /etc/systemd/system/
   echo "$fixture fixture" > /opt/astelo/dist/index.html
