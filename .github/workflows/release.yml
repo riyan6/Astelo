@@ -27,6 +27,7 @@ jobs:
           [[ $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[a-zA-Z0-9.-]+)?$ ]]
           grep -Fxq "tag=$tag" install.sh
           grep -Fxq "tag=$tag" upgrade-server.sh
+          grep -Fxq "tag=$tag" upgrade-agent.sh
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
       - uses: actions/setup-go@v5
         with:
@@ -44,6 +45,7 @@ jobs:
         run: |
           bash -n install.sh
           bash -n upgrade-server.sh
+          bash -n upgrade-agent.sh
           bash -n deploy/install.sh
           bash scripts/package.sh "$TAG"
           cd release
@@ -70,14 +72,15 @@ jobs:
           ./astelo-agent --config agent.json check-config
       - name: Test installation and management upgrade on systemd
         run: |
-          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50 aacd66e3f5f468b3ba8a59e560e50ab00b107136 6d3706095c704f6e948d40c2ae7b773687430fbc)
-          for v in 1 2 3 4 5; do
+          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50 aacd66e3f5f468b3ba8a59e560e50ab00b107136 6d3706095c704f6e948d40c2ae7b773687430fbc 8c65c8136eb1b13856294465a8c57ce94b748dc6)
+          for v in 1 2 3 4 5 6; do
             dir="$RUNNER_TEMP/beta$v"
             mkdir "$dir"
             git archive "${commits[$v]}" | tar xf - -C "$dir"
             (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.$v" -o astelo-server ./cmd/server)
           done
           (cd "$RUNNER_TEMP/beta4" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.4" -o astelo-agent ./cmd/agent)
+          (cd "$RUNNER_TEMP/beta6" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.6" -o astelo-agent ./cmd/agent)
           sudo bash scripts/test-install.sh github-runner "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:
@@ -87,6 +90,7 @@ jobs:
             release/SHA256SUMS
             release/install.sh
             release/upgrade-server.sh
+            release/upgrade-agent.sh
           if-no-files-found: error
   publish:
     if: >-
@@ -137,17 +141,17 @@ jobs:
           # Check the immutable ZIP digest before extraction, not just the inner manifest.
           gh api "$repo/actions/artifacts/$id/zip" > "$RUNNER_TEMP/packages.zip"
           echo "${digest#sha256:}  $RUNNER_TEMP/packages.zip" | sha256sum -c -
-          diff -u <(printf '%s\n' SHA256SUMS install.sh upgrade-server.sh "astelo-$tag-linux-"{amd64,arm64}.tar.gz | sort) \
+          diff -u <(printf '%s\n' SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh "astelo-$tag-linux-"{amd64,arm64}.tar.gz | sort) \
             <(unzip -Z1 "$RUNNER_TEMP/packages.zip" | sort)
           unzip -q "$RUNNER_TEMP/packages.zip" -d release
-          for script in install.sh upgrade-server.sh; do
+          for script in install.sh upgrade-server.sh upgrade-agent.sh; do
             grep -Fxq "tag=$tag" "$script"
             cmp "$script" "release/$script"
           done
           for arch in amd64 arm64; do
             dir="astelo-$tag-linux-$arch"
             test "$(tar xOf "release/$dir.tar.gz" "$dir/VERSION")" = "$tag"
-            for script in install.sh upgrade-server.sh; do
+            for script in install.sh upgrade-server.sh upgrade-agent.sh; do
               tar xOf "release/$dir.tar.gz" "$dir/$script" | cmp - "$script"
             done
           done
@@ -169,4 +173,4 @@ jobs:
           if [[ $TAG == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" --verify-tag "${flags[@]}" \
             --title "Astelo $TAG" --notes-file ../docs/release-notes.md \
-            *.tar.gz SHA256SUMS install.sh upgrade-server.sh
+            *.tar.gz SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh

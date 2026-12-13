@@ -26,6 +26,8 @@ import (
 	"time"
 )
 
+const syncInterval = 5 * time.Second
+
 type Config struct {
 	ServerURL    string   `json:"serverUrl"`
 	Line         string   `json:"lineUid"`
@@ -465,6 +467,7 @@ func (a *Agent) Run(ctx context.Context) error {
 	defer func() { cancel(); <-finished }()
 	go func() { defer close(finished); a.measure(child, updates) }()
 	halted := false
+	readyReported := false
 	backoff := time.Second
 	for ctx.Err() == nil {
 		if a.state.Current != nil && len(a.engine.Issues(a.routes)) > 0 {
@@ -481,7 +484,7 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 		}
 		r, again, err := a.step(ctx)
-		wait := 2 * time.Second
+		wait := syncInterval
 		if err != nil {
 			log.Print(err)
 			if errors.Is(err, fatal) {
@@ -499,6 +502,12 @@ func (a *Agent) Run(ctx context.Context) error {
 			}
 			if again {
 				continue
+			}
+			// 升级脚本只认本次启动后主控确认的就绪状态，不能把离线恢复当作同步成功。
+			if !readyReported && a.state.Current != nil && a.state.Current.Rev == r.Desired &&
+				a.state.Rejected == nil && r.Hash == "" && len(a.engine.Issues(a.routes)) == 0 {
+				log.Print("initial sync ready")
+				readyReported = true
 			}
 		}
 		select {

@@ -83,7 +83,7 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5"):
+    if case not in ("4","5","6"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
@@ -111,7 +111,7 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5"):
+    if case in ("4","5","6"):
         assert any(r["id"] == "Existing" and r["port"] == 10003 for r in state["rules"])
         write("lines/L1", {"id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -151,14 +151,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 4; do
+for fixture in 1 2 3 3signer 5 6 4; do
   v=${fixture:0:1}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 ]]; then
+  if [[ $v == 5 || $v == 6 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -266,3 +266,65 @@ check_agent 0000000000000400
 wait_port 981 "$agent_pid"
 test -z "$(ss -H -ltn 'sport = :34403')"
 echo "Verified exact panel command, blocked busy port, non-root low port, existing Agent and schema rollback"
+
+# Upgrade a real beta.6 Agent against a beta.6 controller. Keep the test-only
+# certificate in the supported caFile setting, not a custom systemd override.
+systemctl stop astelo-agent astelo-server
+systemctl reset-failed astelo-agent astelo-server
+unlink /etc/systemd/system/astelo-agent.service.d/test.conf
+systemctl daemon-reload
+cfg=/etc/astelo-agent/config.json
+jq '.caFile="/opt/astelo/local.crt"' "$cfg" > /root/agent-config.json
+install -g astelo-agent -m 0640 /root/agent-config.json "$cfg"
+for role in server agent; do
+  install -m 0755 "$2/beta6/astelo-$role" "/opt/astelo/astelo-$role"
+done
+sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256
+systemctl start astelo-server
+curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
+systemctl start astelo-agent
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+# Inject a failure after replacement: old listeners must recover, not re-enroll.
+systemctl() {
+  if [[ $1 == start && $2 == astelo-agent && ! -e /root/ci-agent-injected ]]; then
+    touch /root/ci-agent-injected
+    return 1
+  fi
+  command systemctl "$@"
+}
+export -f systemctl
+if bash upgrade-agent.sh; then exit 1; fi
+unset -f systemctl
+test -f /root/ci-agent-injected
+test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.6
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+sha256sum -c /root/ci-token.sha256
+systemctl reset-failed astelo-agent
+bash upgrade-agent.sh
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+sha256sum -c /root/ci-token.sha256
+bash upgrade-agent.sh
+test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
+test "$(/opt/astelo/astelo-server --version)" = v0.1.0-beta.6
+# A DNS failure for a reserved .example target is still a real scheduled
+# sample. Do not issue manual jobs, contact an external target or bypass policy.
+python3 - "$(/opt/astelo/astelo-agent --version)" <<'PY'
+import sqlite3, sys, time
+db = sqlite3.connect('file:/var/lib/astelo/server.db?mode=ro', uri=True)
+start = int(time.time()*1000)
+for _ in range(80):
+    row = db.execute("""select s.status,s.measured_at from samples s join agents a on a.line_uid=s.line_uid
+      join lines l on l.uid=s.line_uid where l.id='L2' and a.version=? and a.runtime='ready'
+      and s.measured_at>=? and s.minute=cast(s.measured_at/60000 as integer) limit 1""",
+      (sys.argv[1],start)).fetchone()
+    if row:
+        print("Verified periodic sample on beta.6 controller:",row[0],"minute offset ms",row[1]%60000)
+        break
+    time.sleep(1)
+else:
+    raise RuntimeError("no periodic sample committed on beta.6")
+PY
+echo 'Verified Agent rollback, identity, low port, successful sync and idempotent upgrade'

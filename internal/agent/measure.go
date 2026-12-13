@@ -47,6 +47,14 @@ func (a *Agent) probe(ctx context.Context, t protocol.Target, offset time.Durati
 	}
 	return s
 }
+
+const roundBudget = 50 * time.Second
+
+// 同步间隔加抖动会跨过原先的 5 秒窗口。每分钟只启动一轮，并为整轮留足时间。
+func periodicDue(at, lastMinute int64) bool {
+	return at/60000 > lastMinute && at%60000 < (time.Minute-roundBudget).Milliseconds()
+}
+
 func (a *Agent) measure(ctx context.Context, updates <-chan protocol.Reply) {
 	var catalog protocol.Catalog
 	var lastJob string
@@ -75,18 +83,19 @@ func (a *Agent) measure(ctx context.Context, updates <-chan protocol.Reply) {
 				}
 				catalog = next
 			}
-			m := r.Time / 60000
+			at := time.Now().Add(offset).UnixMilli()
+			m := at / 60000
 			job := ""
 			if r.Job != "" && r.Job != lastJob {
 				job = r.Job
 				lastJob = job
-			} else if m != minute && r.Time%60000 < 5000 {
+			} else if periodicDue(at, minute) {
 				minute = m
 			} else {
 				continue
 			}
 			b := protocol.Batch{Binding: a.Binding, Catalog: r.Catalog, Minute: m, Job: job, Items: []protocol.Sample{}}
-			round, cancel := context.WithTimeout(ctx, 50*time.Second)
+			round, cancel := context.WithTimeout(ctx, roundBudget)
 			var mu sync.Mutex
 			var wg sync.WaitGroup
 			slots := make(chan struct{}, 4)
