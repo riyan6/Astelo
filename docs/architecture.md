@@ -4,11 +4,13 @@
 
 ## 管理机
 
-[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql) 和 [002_fixed_entry.sql](../migrations/002_fixed_entry.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1 升到 2，已有线路默认为直连，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
+[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)、[002_fixed_entry.sql](../migrations/002_fixed_entry.sql) 和 [003_enrollment.sql](../migrations/003_enrollment.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1 或 2 升到 3，旧版直连线路和已有固定映射保持原样，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
 
 [write.go](../internal/server/write.go) 在检查幂等记录后检查全局版本。事务内更新业务、操作、审计和首次响应，失败全部回滚。[network.go](../internal/server/network.go) 按端口排序生成线路快照，仅发布发生变化的线路。控制面新配置可在离线期间继续提交。最后确认版本至最新版本的快照并集保护尚不能释放的端口和资产。确认下线前禁止换绑。
 
 每条规则和 TCP 落地各有一个 compatGroup。组是管理员声明的客户端配置兼容关系。数据库组合外键和管理 API 同时校验，停用规则仍然占用端口。运行中禁止改组，先停用并收到撤下确认。组内协议参数是否真正兼容由管理员负责。禁止将认证资料放进名称、备注和组标识。
+
+[enrollment.go](../internal/server/enrollment.go) 用每条线路一个短期随机票据授权初次安装。数据库只保存票据摘要、安装计划摘要、版本、端口和过期时间；不导出到业务备份。安装脚本 SHA-256 由官方打包流程注入管理二进制。手动签发会使待用票据失效，管理员重置密码时清除所有未兑换票据。
 
 ## 入口
 

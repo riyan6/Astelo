@@ -2,6 +2,7 @@ import { Fragment, useState, type FormEvent } from "react"
 import { Link } from "react-router-dom"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
+import { InstallAgent } from "@/components/install-agent"
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -56,6 +57,7 @@ const blankExit = (): ExitNode => ({
 export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
   const {
     lines,
+    lineStates,
     exits,
     rules,
     saveLine,
@@ -329,6 +331,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   const count = rules.filter((rule) =>
                     isLine ? rule.lineId === item.id : rule.exitId === item.id,
                   ).length
+                  const state = isLine ? lineStates.find((s) => s.lineId === item.id) : undefined
+                  const agentLabel = "agent" in item && state?.agentBound && item.agent === "未安装"
+                    ? "已绑定，待连接" : "agent" in item ? item.agent : ""
                   return (
                     <TableRow key={item.id}>
                       <TableCell className="overflow-hidden py-3 pl-4">
@@ -360,8 +365,19 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                                 item.agent === "在线" ? "bg-emerald-500" : "bg-muted-foreground"
                               }`}
                             />
-                            {item.agent}
+                            {agentLabel}
                           </div>
+                        )}
+                        {"agent" in item && state && !state.agentBound && !state.retirementPending && (
+                          <InstallAgent
+                            line={item}
+                            needsPort={!item.listenPort && !count}
+                            revision={revision}
+                            disabled={busy}
+                          />
+                        )}
+                        {state?.retirementPending && (
+                          <span className="block text-xs text-muted-foreground">待确认原入口下线</span>
                         )}
                       </TableCell>
                       <TableCell className="hidden truncate @xl/main:table-cell">
@@ -374,7 +390,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                                 item.agent === "在线" ? "bg-emerald-500" : "bg-muted-foreground"
                               }`}
                             />
-                            <span>{item.agent}</span>
+                            <span>{agentLabel}</span>
                           </div>
                         ) : (
                           `${item.protocol} / ${item.ipType || "—"}`

@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.5
+  version: 0.1.0-beta.6
 servers:
 - url: "/api/v1"
 security:
@@ -590,6 +590,62 @@ paths:
           application/json:
             schema:
               "$ref": "#/components/schemas/Enable"
+  "/lines/{id}/enrollment":
+    post:
+      summary: 为未绑定的线路生成 10 分钟内一次有效的安装命令
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                listenPort:
+                  type: integer
+                  description: 仅用于无规则的直连线路
+                  minimum: 1
+                  maximum: 65535
+      responses:
+        '200':
+          description: 一次性安装命令，不得缓存或记录
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [command, expiresAt, ports]
+                properties:
+                  command:
+                    type: string
+                  expiresAt:
+                    type: integer
+                    format: int64
+                  ports:
+                    type: array
+                    items:
+                      type: integer
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
   "/lines/{id}/retry":
     post:
       summary: Retry
@@ -1201,6 +1257,9 @@ components:
     LineState:
       type: object
       properties:
+        agentBound:
+          type: boolean
+          description: 是否已签发 Agent 绑定，独立于在线状态
         lineId:
           type: string
         runtime:

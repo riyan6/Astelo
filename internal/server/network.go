@@ -88,8 +88,9 @@ func (t tx) network() M {
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues string
 		var rev int64
+		var bound bool
 		var last, applied, failed *int64
-		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]') from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues)
+		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound)
 		retiring := t.scan("select 1 from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, new(int))
 		if retiring {
 			t.scan("select applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &applied)
@@ -125,7 +126,7 @@ func (t tx) network() M {
 		case delivery == "applying":
 			sync = "applying"
 		}
-		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "appliedListeners": listeners})
+		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "appliedListeners": listeners})
 	}
 	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
 }

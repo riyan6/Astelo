@@ -1,6 +1,15 @@
 # Agent 协议 v1
 
-权威字段定义见 [wire.go](../internal/protocol/wire.go)。全部请求使用 HTTPS、Authorization Bearer 和线路独立令牌，POST 为 JSON。后端根据令牌反推绑定。每次有效同步令 lastSeen 更新，15 秒未同步判离线。令牌撤销只禁止以后访问管理端。
+权威字段定义见 [wire.go](../internal/protocol/wire.go)。全部请求使用 HTTPS、Authorization Bearer；首次安装使用一次性票据，正常运行使用线路独立令牌，POST 为 JSON。后端根据令牌反推绑定。每次有效同步令 lastSeen 更新，15 秒未同步判离线。令牌撤销只禁止以后访问管理端。
+
+## 首次安装
+
+线路页面生成的一次性短票经标准输入传递。安装器只向原管理地址通过 HTTPS 发送短票，不放入 URL 或命令行参数，不跟随重定向。两个请求均为 POST，正文为 `{}`，使用 `Authorization: Bearer <短票>`。
+
+1. `/agent/v1/enroll/plan` 返回 lineUid、host、ports、denyHosts、serverUrl、publicKey，不兑换绑定。安装端需先核对网卡和监听端口，解析管理机、线路和映射入口地址加入本机 denyIPs，并校验版本和下载内容。
+2. `/agent/v1/enroll` 验证同一条线路、配置版本和安装计划，在单个事务中创建绑定并删除短票，返回原绑定格式 lineUid、bindingId、token、publicKey、serverUrl。正式令牌不出现在面板命令中。401 表示安装票已失效或使用过，409 表示配置或线路状态冲突。响应丢失时先核对面板绑定状态，不要重复签发。
+
+管理机和入口机均应避免记录 Authorization 和请求/响应正文。复制的命令可能进入终端历史，在到期或兑换前请按敏感信息保管。
 
 ## TCP 目标签名
 

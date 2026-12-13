@@ -95,6 +95,7 @@ export type LineState = {
   operationId: string | null
   issues: number[] | null
   retirementPending: boolean
+  agentBound: boolean
   lastSeen: number | null
 }
 type Network = {

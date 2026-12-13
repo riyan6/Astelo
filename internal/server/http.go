@@ -109,6 +109,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				body = t.restore(b, true)
 			default:
 				switch {
+				case r.Method == "POST" && strings.HasPrefix(path, "lines/") && strings.HasSuffix(path, "/enrollment"):
+					line := strings.TrimSuffix(strings.TrimPrefix(path, "lines/"), "/enrollment")
+					body = t.enrollment(line, r.Header.Get("If-Match"), b)
 				case strings.HasPrefix(path, "latency/"):
 					status, body = t.latency(r, path, b, s.Measure)
 				case r.Method == "GET" && strings.HasPrefix(path, "operations/"):

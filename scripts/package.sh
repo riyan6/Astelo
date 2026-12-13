@@ -14,12 +14,17 @@ cp install.sh upgrade-server.sh "$out/"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export CGO_ENABLED=0 GOOS=linux
+if command -v sha256sum >/dev/null; then
+  installer_sha=$(sha256sum install.sh | cut -d" " -f1)
+else
+  installer_sha=$(shasum -a 256 install.sh | cut -d" " -f1)
+fi
 for arch in amd64 arm64; do
   name=astelo-$tag-linux-$arch
   dest="$tmp/$name"
   mkdir -p "$dest"
   for role in server agent; do
-    GOARCH="$arch" go build -trimpath -ldflags="-s -w -X astral/internal/protocol.BuildVersion=$tag" \
+    GOARCH="$arch" go build -trimpath -ldflags="-s -w -X astral/internal/protocol.BuildVersion=$tag -X astral/internal/protocol.InstallerSHA256=$installer_sha" \
       -o "$dest/astelo-$role" "./cmd/$role"
   done
   cp -R dist deploy "$dest/"

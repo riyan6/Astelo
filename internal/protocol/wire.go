@@ -19,6 +19,9 @@ import (
 // BuildVersion is set from the release tag at build time.
 var BuildVersion = "dev"
 
+// InstallerSHA256 pins the release installer in the management binary.
+var InstallerSHA256 string
+
 type Target struct {
 	UID       string `json:"exitUid"`
 	ID        string `json:"exitId"`

@@ -7,7 +7,11 @@ export packages="$PWD/release"
 curl() {
   if [[ $* == *github.com/riyan6/Astelo/releases/download/* ]]; then
     local dst=${!#}
-    cp "$packages/${dst##*/}" "$dst"
+    if [[ $* == *"/install.sh "* ]]; then
+      cp "$packages/install.sh" "$dst"
+    else
+      cp "$packages/${dst##*/}" "$dst"
+    fi
   else
     command curl "$@"
   fi
@@ -44,7 +48,7 @@ srv.serve_forever()
 PY
 proxy=$!
 trap 'kill "$proxy"' EXIT
-# New installs use schema v2. Each historic version must open a separate v1 DB.
+# Initialize a separate database for each historical version.
 sha256sum /etc/astelo/server.json /root/astelo-secrets/approval.key > /root/unchanged.sha256
 exercise() {
   python3 - "$1" "$2" <<'PYTEST'
@@ -77,23 +81,35 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case != "4":
+    if case not in ("4","5"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
                         "enabled":True,"compatGroup":"test"})
         write("lines", {"id":"L1","name":"Test","region":"日本","host":"entry.example"})
 elif phase == "low":
-    write("lines", {"id":"L2","name":"Test","region":"日本","host":"low.example",
+    write("lines", {"id":"L2","name":"Test","region":"日本","host":"127.0.0.1",
                     "entryHost":"external.example","entryPort":34403,"listenPort":981})
     write("rules", {"id":"Low","lineId":"L2","exitId":new,"port":981,
                     "enabled":True,"compatGroup":"test"})
+    # Verify every byte of the returned shell command before executing it in CI.
+    import hashlib, re
+    h = {**headers, "If-Match": '"%s"' % network()["revision"]}
+    conn.request("POST", "/api/v1/lines/L2/enrollment", "{}", h)
+    res = conn.getresponse()
+    assert res.status == 200, res.status
+    command = json.load(res)["command"]
+    code = re.search(r"'([A-Za-z0-9_-]{43})'", command).group(1)
+    sha = hashlib.sha256(pathlib.Path("release/install.sh").read_bytes()).hexdigest()
+    expected = r"""(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/install.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && printf '%s\n' 'CODE' | bash "$tmp" join --server 'https://127.0.0.1:18443')"""
+    assert command == expected.replace("TAG",(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()).replace("SHA",sha).replace("CODE",code)
+    pathlib.Path("/root/ci-join.sh").write_text(command+"\n")
 else:
     state = network()
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case == "4":
+    if case in ("4","5"):
         assert any(r["id"] == "Existing" and r["port"] == 10003 for r in state["rules"])
         write("lines/L1", {"id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -133,15 +149,21 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 4; do
+for fixture in 1 2 3 3signer 5 4; do
   v=${fixture:0:1}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  runuser -u astelo -- /opt/astelo/bootstrap-v1 migrate
-  runuser -u astelo -- /opt/astelo/bootstrap-v1 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
+  if [[ $v == 5 ]]; then
+    install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
+    runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
+    runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
+  else
+    runuser -u astelo -- /opt/astelo/bootstrap-v1 migrate
+    runuser -u astelo -- /opt/astelo/bootstrap-v1 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
+  fi
   # Each independent fixture starts twice within the same systemd rate window.
   systemctl reset-failed astelo-server
   install -m 0755 "$dir/astelo-server" /opt/astelo/astelo-server
@@ -203,11 +225,42 @@ mv /var/lib/astelo-agent /root/old-agent/state
 mv /etc/systemd/system/astelo-agent.service /root/old-agent/
 systemctl daemon-reload
 exercise low 4
-bash install.sh issue L2
-args=(agent --yes --bundle /root/astelo-secrets/L2.binding.json --listen-ip 127.0.0.1 --deny-ips 127.0.0.1)
-if bash install.sh "${args[@]}" --ports 981-983; then exit 1; fi
-bash install.sh "${args[@]}" --ports 981
+# Resolve reserved .example names only in this isolated fixture. The real
+# downloader validates TLS and never follows a redirect with its ticket.
+getent() {
+  if [[ $1 == ahosts && ${2:-} == *.example ]]; then
+    echo "192.0.2.19 STREAM"
+  else
+    command getent "$@"
+  fi
+}
+export -f getent
+export CURL_CA_BUNDLE=/opt/astelo/local.crt
+# The same ticket must remain usable after a failed local preflight.
+python3 - <<'PY' &
+import socket,time
+with socket.socket() as s:
+    s.bind(("127.0.0.1",981))
+    s.listen()
+    time.sleep(90)
+PY
+busy=$!
+for i in {1..20}; do
+  if [[ -n $(ss -H -ltn 'sport = :981') ]]; then break; fi
+  sleep .1
+done
+if bash /root/ci-join.sh > /root/preflight.log 2>&1; then exit 1; fi
+grep -q 'TCP 981 已被占用' /root/preflight.log || { cat /root/preflight.log; exit 1; }
+kill "$busy"
+wait "$busy" || true
+test ! -e /etc/astelo-agent/config.json
+bash /root/ci-join.sh
+jq -e '.allowedPorts==[[981,981]] and .listenIp=="127.0.0.1" and .denyIPs==["127.0.0.1","192.0.2.19"]' /etc/astelo-agent/config.json
+test "$(stat -c %a /etc/astelo-agent/agent.token)" = 600
+sha256sum /etc/astelo-agent/agent.token > /root/ci-token.sha256
+if bash /root/ci-join.sh; then exit 1; fi
+sha256sum -c /root/ci-token.sha256
 check_agent 0000000000000400
 wait_port 981 "$agent_pid"
 test -z "$(ss -H -ltn 'sport = :34403')"
-echo "Verified fresh low port, legacy Agent high port and schema rollback"
+echo "Verified exact panel command, blocked busy port, non-root low port, existing Agent and schema rollback"

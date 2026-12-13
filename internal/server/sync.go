@@ -19,6 +19,18 @@ func (t tx) targets() []protocol.Target {
 	return out
 }
 
+// CLI 和一次性安装命令使用同一个绑定事务，不允许覆盖现有绑定。
+func (t tx) issueBinding(line, uid string, rev int64) M {
+	token := random(32)
+	id := random(18)
+	t.exec("insert into agents(line_uid,binding_id,token_hash,issued_at) values(?,?,?,?)", uid, id, protocol.Hash([]byte(token)), now())
+	t.exec("delete from enrollments where line_uid=?", uid)
+	if rev > 0 && t.scan("select 1 from deliveries where line_uid=? and rev=? and state not in ('pending','applying')", []any{uid, rev}, new(int)) {
+		publish(t, "重新绑定", line, uid)
+	}
+	return M{"lineUid": uid, "bindingId": id, "token": token}
+}
+
 func (s *Server) Binding(action, line string) (M, error) {
 	out := M{}
 	err := s.transact(func(t tx) {
@@ -28,13 +40,8 @@ func (s *Server) Binding(action, line string) (M, error) {
 		var id string
 		switch action {
 		case "issue":
-			token := random(32)
-			id = random(18)
-			t.exec("insert into agents(line_uid,binding_id,token_hash,issued_at) values(?,?,?,?)", uid, id, protocol.Hash([]byte(token)), now())
-			out = M{"lineUid": uid, "bindingId": id, "token": token}
-			if rev > 0 && t.scan("select 1 from deliveries where line_uid=? and rev=? and state not in ('pending','applying')", []any{uid, rev}, new(int)) {
-				publish(t, "重新绑定", line, uid)
-			}
+			out = t.issueBinding(line, uid, rev)
+			id = out["bindingId"].(string)
 		case "revoke":
 			require(t.scan("select binding_id from agents where line_uid=?", []any{uid}, &id), "无有效绑定")
 			t.exec("insert into retired_bindings(binding_id,line_uid,applied_rev,revoked_at) select binding_id,line_uid,applied_rev,? from agents where line_uid=?", now(), uid)
@@ -136,6 +143,9 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 	return reply
 }
 func (t tx) agent(auth, path, method string, b []byte, measure bool) any {
+	if method == "POST" && (path == "/agent/v1/enroll" || path == "/agent/v1/enroll/plan") {
+		return t.redeem(auth, b, path == "/agent/v1/enroll")
+	}
 	var uid, id string
 	token, ok := strings.CutPrefix(auth, "Bearer ")
 	if !ok || !t.scan("select line_uid,binding_id from agents where token_hash=?", []any{protocol.Hash([]byte(token))}, &uid, &id) {

@@ -1,5 +1,5 @@
-支持固定上游入口：客户端使用入口地址和入口端口，Agent 仅监听本机指定端口。平常只需切换落地。已有线路仍按直连多端口工作。
+**入口机不再需要拼命令、手动签发或传绑定文件。** 在未绑定线路点击「复制安装命令」，10 分钟内粘贴到对应 VPS 的 root Bash 执行。命令含一次性票据，请勿转发。固定映射沿用本机监听端口。
 
-**已有 beta.1 至 beta.4 管理机**：按[升级说明](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.5/docs/deployment.md#upgrade-server) 执行 `bash upgrade-server.sh`。升级前安排维护窗口，脚本停服备份后将 SQLite 迁移至版本 2。旧程序不能打开新库。升级后强制刷新浏览器。
+[已有管理机升级](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.6/docs/deployment.md#upgrade-server)：默认安装的 beta.1 至 beta.5 使用本版 upgrade-server.sh，停服备份并迁移数据库至版本 3，升级后强制刷新网页。已绑定入口无需重新安装，旧程序不能直接打开新库。
 
-管理端不会操作上游或更新入口。已有 Agent 本机白名单允许的高端口可继续使用。实际监听端口低于 1024 时需新版 Agent、明确的单端口授权及服务权限，详见[安装指南第 4 节](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.5/docs/deployment.md)。不要抢占已有服务端口。
+[安装说明与排障](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.6/docs/deployment.md)。既有绑定、已占用端口、解析失败或网卡地址不明确时不会直接覆盖安装。

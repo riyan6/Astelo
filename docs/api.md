@@ -11,6 +11,7 @@
 |POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
 |POST /rules/{id}/switch|exitId 和可选 mode，默认 smooth，force 断开该规则的旧会话|
 |POST /rules/{id}/enabled|enabled 必填布尔|
+|POST /lines/{id}/enrollment|仅未绑定线路，生成一次性安装命令；生成新命令会使旧命令失效|
 |POST /lines/{id}/retry|failedRev 必须是当前失败版本，生成新版本|
 |GET /operations/{id}|查询操作及每条线路的分发结果|
 |GET /logs|可选 beforeId、limit、action、q，按 ID 倒序，每次最多 200 条|
@@ -39,6 +40,12 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 只修改目标。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
 资产共有 id、name、region、host、provider、expires、remark。线路另有 type 和可选的固定入口映射。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+
+## 复制安装命令
+
+管理端 POST /lines/{id}/enrollment 需要同源、管理会话、X-CSRF-Token 和 If-Match。请求体为 `{}`；仅在直连线路没有转发时传 `{"listenPort":18986}` 来指定需要允许的单个监听端口。固定映射使用 listenPort；有规则的直连线路授权已有规则逐个登记的端口，不扩大为连续范围。命令只用于首次安装，不会覆盖在线、离线或已签发尚未连接的绑定，也不会绕过待退役检查。
+
+成功返回 command、expiresAt（Unix 毫秒）、ports。响应不进入幂等缓存，不能自动重试；重新生成会废弃本线路的上一条命令。命令包含 10 分钟有效的单次票据，请勿截图、分享或写入日志。安装计划或配置版本变化后请重新复制。GET /network 的 lineStates[].agentBound 表示是否已有绑定，不能只根据是否有心跳判断。
 
 ## 直连与固定映射
 

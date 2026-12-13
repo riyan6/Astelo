@@ -8,4 +8,7 @@ var SQL string
 //go:embed 002_fixed_entry.sql
 var FixedEntry string
 
-const Version = 2
+//go:embed 003_enrollment.sql
+var Enrollment string
+
+const Version = 3

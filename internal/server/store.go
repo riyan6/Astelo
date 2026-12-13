@@ -90,8 +90,12 @@ func Open(file string) (*Server, error) {
 			t.exec("select compat_group,signature from exits limit 0")
 			t.exec(migrations.FixedEntry)
 			fallthrough
+		case 2:
+			t.exec(migrations.Enrollment)
+			fallthrough
 		case migrations.Version:
 			t.exec("select entry_host,entry_port,listen_port from lines limit 0")
+			t.exec("select line_uid,code_hash,plan_hash from enrollments limit 0")
 		default:
 			panic(fmt.Errorf("unsupported database version %d", v))
 		}
@@ -161,6 +165,7 @@ func (s *Server) Admin(email, pass string, reset bool) error {
 		if reset {
 			require(t.exec("update admins set password_hash=? where email=?", hash, email) == 1, "管理员不存在")
 			t.exec("delete from sessions")
+			t.exec("delete from enrollments")
 		} else {
 			require(!t.scan("select id from admins", nil, new(string)), "管理员已存在")
 			t.exec("insert into admins values('admin',?,?,?)", email, hash, now())
@@ -171,6 +176,7 @@ func (s *Server) Admin(email, pass string, reset bool) error {
 func (s *Server) Cleanup() {
 	if e := s.transact(func(t tx) {
 		t.exec("delete from sessions where expires_at<=?", now())
+		t.exec("delete from enrollments where expires_at<=?", now())
 		t.exec("delete from idempotency where expires_at<=?", now())
 		t.exec("delete from refresh_jobs where expires_at<?", now()-86400000)
 		t.exec("delete from samples where (line_uid,exit_uid,endpoint_rev,minute) in (select line_uid,exit_uid,endpoint_rev,minute from samples where minute<? limit 2000)", now()/60000-10080)
