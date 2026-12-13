@@ -78,7 +78,9 @@ absent() {
      $(info LoadState || true) == not-found && -z $(info DropInPaths || true) ]]
 }
 if [[ -e $marker || -L $marker ]]; then
-  [[ $action != upgrade && -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:600 ]] && absent || die '原机卸载记录和服务不符，请检查后使用面板部署命令'
+  [[ $action != upgrade ]] || die '请从面板复制原机部署命令'
+  [[ -f $marker && ! -L $marker && $(stat -c '%u:%a' "$marker") == 0:600 ]] || die '卸载记录不是 root 所有的 0600 普通文件'
+  absent || die '请检查是否存在其他 Agent 服务或覆盖文件，未执行重装'
   read -r saved low < "$marker"
   [[ $saved == "$identity" && ( $low == yes || $low == no ) ]] || die '卸载记录与原机身份不符'
   if [[ $action == uninstall ]]; then echo '已经卸载，保留原机身份'; exit 0; fi
@@ -131,7 +133,11 @@ if [[ $action == uninstall ]]; then
   mv -T "$service" "$recovery/program"
   systemctl daemon-reload
   absent || die '检测到其他 Agent 单元，请人工检查'
-  printf '%s %s\n' "$identity" "$low" > "$marker"
+  # Default ACLs on /opt can override umask. Pin the marker permissions explicitly.
+  printf '%s %s\n' "$identity" "$low" > "$recovery/marker"
+  install -m 0600 "$recovery/marker" "$marker"
+  unlink "$recovery/marker"
+  [[ $(stat -c '%u:%a' "$marker") == 0:600 ]] || die '无法验证卸载记录权限'
   trap - EXIT HUP INT TERM
   unlink "$recovery/program"
   unlink "$recovery/unit"
