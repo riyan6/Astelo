@@ -74,13 +74,14 @@ jobs:
           ./astelo-agent --config agent.json check-config
       - name: Test installation and management upgrade on systemd
         run: |
-          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50)
-          for v in 1 2 3; do
+          commits=(unused 09bc55d4b2630660b9164ec03457d78b04de1460 a41307c2e367adac87f29eb13dc46223dfb51d44 5498bd762c1503deba82cf3d19fc406d21107f50 aacd66e3f5f468b3ba8a59e560e50ab00b107136)
+          for v in 1 2 3 4; do
             dir="$RUNNER_TEMP/beta$v"
             mkdir "$dir"
             git archive "${commits[$v]}" | tar xf - -C "$dir"
             (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.$v" -o astelo-server ./cmd/server)
           done
+          (cd "$RUNNER_TEMP/beta4" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.4" -o astelo-agent ./cmd/agent)
           sudo bash scripts/test-install.sh github-runner "$RUNNER_TEMP"
       - uses: actions/upload-artifact@v4
         with:

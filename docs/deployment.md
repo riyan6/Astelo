@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.4` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.5` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -11,7 +11,7 @@
 在管理机和每台入口机的 root 终端分别下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.4/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.5/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -55,7 +55,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.4
+  tag=v0.1.0-beta.5
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -75,7 +75,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.4-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.5-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -148,7 +148,19 @@ scp /root/astelo-secrets/{LINE-01.json,public.key} root@entry.example.com:/root/
 
 ## 4. 入口机 · 安装 Agent
 
-在入口的解压目录执行。先核对网卡和空闲端口。listenIp 必须是本机可绑定的具体地址；若 VPS 经 NAT 映射，使用网卡实际地址。denyIPs 填管理机与其他入口的 IPv4 和 IPv6 数值地址，网络变化后及时更新。不允许填 URL 或 CIDR。示例只允许监听 10001、10002，实际范围须在 1024–65535 内且不可重叠。
+**固定映射示例**：客户端连 `entry.example.com:24403`，上游已固定转到 VPS 的 `10001`。在线路填写 VPS 地址，另填入口地址 `entry.example.com`、入口端口 `24403`、监听端口 `10001`。入口机安装时用本机网卡地址和 `--ports 10001`，不要填上游地址或端口。保存转发后切换同组落地即可。系统不会创建上游映射或改动防火墙。三项都不填时保留原来的直连多端口方式。
+
+**低端口（1–1023）**：以实际监听端口为准，与对外端口无关。首次安装脚本仅在明确指定单个低端口时为该服务安装 `deploy/low-port.conf`，不以 root 运行。能力 CAP_NET_BIND_SERVICE 由内核授予进程，具体允许端口仍由 Agent 配置限制。已有监听时不要抢占或停止原服务。旧 Agent 不接受低端口；需要时先在维护窗口按第 7 节更换为新版 Agent，保留原 token、绑定、状态和现有端口白名单，再在 `/etc/astelo-agent/config.json` 的 `allowedPorts` 中加入精确端口，例如 `[[10001,10002],[981,981]]`。从解压目录执行：
+
+```bash
+runuser -u astelo-agent -- /opt/astelo/astelo-agent check-config &&
+install -D -m 0644 deploy/low-port.conf /etc/systemd/system/astelo-agent.service.d/low-port.conf &&
+systemctl daemon-reload && systemctl restart astelo-agent
+```
+
+重启入口会中断现有连接。仅使用高端口时无需上述授权；取消低端口时应先停用相关规则并确认已应用，再移除对应授权和此覆盖文件、重载并重启。
+
+在入口的解压目录执行。先核对网卡和空闲端口。listenIp 必须是本机可绑定的具体地址；若 VPS 经 NAT 映射，使用网卡实际地址。denyIPs 填管理机与其他入口的 IPv4 和 IPv6 数值地址，网络变化后及时更新。不允许填 URL 或 CIDR。示例只允许监听 10001、10002，连续范围须在 1024–65535 内且不可重叠。低端口须单独指定。
 
 ```bash
 bash deploy/install.sh agent
@@ -207,7 +219,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 ## 7. 备份、升级及恢复
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 / beta.2 / beta.3 升至 beta.4
+### 已有管理机：从 beta.1 至 beta.4 升至 beta.5
 
 适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
@@ -220,7 +232,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.4
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.5
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
@@ -228,9 +240,9 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 )
 ```
 
-脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。不会覆盖已有配置、数据库、密钥、反代或入口。若新版启动或验证失败，会尝试恢复原程序、页面、服务单元和原签名服务状态，不会回写旧数据库。
+脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线迁移 SQLite 到版本 2，原线路按直连保留；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。旧版不能直接打开版本 2 的数据库。
 
-升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。旧入口无需升级或重装。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
+升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。本地白名单已包含所需高端口的旧 Agent 无需升级或重装。需要低端口时见第 4 节。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
 
 ### 手动备份与升级
 

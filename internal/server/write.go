@@ -136,19 +136,18 @@ func (t tx) mutate(method, path string, b []byte) M {
 	case kind == "lines" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var l Line
 		decode(b, &l)
-		l.validate()
-		l.Type = clean(l.Type, 100)
-		detail = l.ID + " " + l.Name
+		detail = l.ID + " " + clean(l.Name, 100)
 		if method == "POST" {
 			t.addLine(l)
 		} else {
 			require(id == l.ID, "编号不可修改")
+			t.validateLine(&l)
 			for _, old := range before.Lines {
 				if old.ID == id && old.Host != l.Host {
 					t.reserved(func(line, h string, r protocol.Route) bool { return line == id || h == l.Host })
 				}
 			}
-			require(t.exec("update lines set name=?,region=?,provider=?,host=?,type=?,expires=?,remark=? where id=?", l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, id) == 1, "线路不存在")
+			require(t.exec("update lines set name=?,region=?,provider=?,host=?,type=?,expires=?,remark=?,entry_host=?,entry_port=?,listen_port=? where id=?", l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort, id) == 1, "线路不存在")
 		}
 	case kind == "exits" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var x Exit

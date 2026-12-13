@@ -57,7 +57,7 @@ func (t tx) signExit(id string) {
 	var a protocol.Target
 	require(t.scan("select uid,id,endpoint_rev,host,port from exits where id=? and protocol='TCP' and signature=''", []any{id}, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port), "TCP 落地不存在或版本有误")
 	u, err := url.Parse(t.origin)
-	if err != nil || u.Hostname() == "" || strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), a.Host) || !publicHost(a.Host) || t.scan("select 1 from lines where host=?", []any{a.Host}, new(int)) {
+	if err != nil || u.Hostname() == "" || strings.EqualFold(strings.TrimSuffix(u.Hostname(), "."), a.Host) || !publicHost(a.Host) || t.scan("select 1 from lines where host=? or (entry_host=? and entry_port=?)", []any{a.Host, a.Host, a.Port}, new(int)) {
 		fail(422, "TARGET_DENIED", "请填写公网 IP 或完整域名，不能使用管理机或入口地址")
 	}
 	require(protocol.ID.MatchString(a.ID) && protocol.ID.MatchString(a.UID) && a.Rev > 0 && a.Port > 0 && a.Port <= 65535, "落地记录无效")

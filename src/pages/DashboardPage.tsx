@@ -16,7 +16,7 @@ import {
 } from "lucide-react"
 import { Link } from "react-router-dom"
 import { LineStatus } from "@/components/line-status"
-import { eligible, endpoint, useNetwork } from "@/lib/network"
+import { eligible, endpoint, ingress, useNetwork } from "@/lib/network"
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
@@ -136,7 +136,14 @@ export function DashboardPage() {
   const routes = rules.map((rule) => {
     const line = lines.find((line) => line.id === rule.lineId)!
     const exit = nodes.find((node) => node.id === rule.exitId)!
-    return { ...rule, rule, name: line.name, address: endpoint(line.host, rule.port), exit }
+    return {
+      ...rule,
+      rule,
+      name: line.name,
+      address: ingress(line, rule.port),
+      listener: line.listenPort ? endpoint(line.host, rule.port) : "",
+      exit,
+    }
   })
   // 一条入口可以监听多个端口，按规则独立切换。停用的规则仅在下方列表展示。
   const active = routes.flatMap((rule) => {
@@ -151,7 +158,7 @@ export function DashboardPage() {
             ...rule,
             exitId: applied.exitId,
             port: applied.port,
-            address: endpoint(lines.find((l) => l.id === rule.lineId)!.host, applied.port),
+            address: ingress(lines.find((l) => l.id === rule.lineId)!, applied.port),
             exit: {
               ...exit,
               host: applied.host,
@@ -227,8 +234,8 @@ export function DashboardPage() {
     return () => document.removeEventListener("fullscreenchange", syncFullscreen)
   }, [])
 
-  const filtered = routes.filter(({ name, address, exit }) =>
-    [name, address, exit.name, exit.host, exit.region, exit.provider].some((text) =>
+  const filtered = routes.filter(({ name, address, listener, exit }) =>
+    [name, address, listener, exit.name, exit.host, exit.region, exit.provider].some((text) =>
       text.toLowerCase().includes(search.trim().toLowerCase()),
     ),
   )
@@ -423,7 +430,7 @@ export function DashboardPage() {
                       <button
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
-                        title={`${line.name} · ${rule.address}`}
+                        title={`${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)}`}
                         style={style}
                         aria-pressed={source === id}
                         disabled={
@@ -447,7 +454,9 @@ export function DashboardPage() {
                         <span>
                           {line.name}
                           <small>{rule.address}</small>
-                          <small className="compact-port">:{rule.port}</small>
+                          <small className="compact-port">
+                            :{line.listenPort === rule.port ? line.entryPort : rule.port}
+                          </small>
                           {showLatency && (
                             <small className="route-latency">
                               {rule.exit.protocol === "TCP"
@@ -545,7 +554,7 @@ export function DashboardPage() {
           {lines.length > 0 && exits.length > 0 && (
             <div className="topology-hint" aria-live="polite">
               {source !== null
-                ? `${sources[source].line.name} :${sources[source].rule?.port} · 选择新的落地节点`
+                ? `${sources[source].line.name} ${sources[source].rule?.address} · 选择新的落地节点`
                 : destination !== null
                   ? `${exits[destination].name} · 选择要接入的线路`
                   : active.length
@@ -592,7 +601,7 @@ export function DashboardPage() {
           <TableHeader className="border-t bg-muted/50 [&_th]:text-xs [&_th]:text-muted-foreground">
             <TableRow>
               <TableHead className="pl-4 @xl/main:pl-5">入口线路</TableHead>
-              <TableHead className="hidden @4xl/main:table-cell">监听地址</TableHead>
+              <TableHead className="hidden @4xl/main:table-cell">入口地址 / 监听</TableHead>
               <TableHead>落地节点</TableHead>
               <TableHead className="hidden @2xl/main:table-cell">连接数</TableHead>
               <TableHead className="hidden @3xl/main:table-cell">状态</TableHead>
@@ -608,7 +617,12 @@ export function DashboardPage() {
                     <span className="block max-w-24 truncate @sm/main:max-w-44" title={name}>
                       {name}
                     </span>
-                    <span className="block text-xs text-muted-foreground @sm/main:hidden">:{port}</span>
+                    <span className="block text-xs text-muted-foreground @sm/main:hidden">
+                      {route.listener ? address : `:${port}`}
+                    </span>
+                    {route.listener && (
+                      <span className="block text-xs text-muted-foreground @4xl/main:hidden">监听 :{port}</span>
+                    )}
                     {!enabled && (
                       <span className="block text-xs text-muted-foreground @3xl/main:hidden">
                         已停用
@@ -620,6 +634,7 @@ export function DashboardPage() {
                   </TableCell>
                   <TableCell className="hidden font-mono text-xs text-muted-foreground @4xl/main:table-cell">
                     {address}
+                    {route.listener && <div>监听 {route.listener}</div>}
                   </TableCell>
                   <TableCell className="px-1 @sm/main:px-2">
                     <div className="flex items-center gap-1.5">

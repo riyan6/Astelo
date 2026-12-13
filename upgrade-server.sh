@@ -2,7 +2,7 @@
 # Default systemd Server only. Run manually as root during a maintenance window.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.4
+tag=v0.1.0-beta.5
 base=/opt/astelo
 config=/etc/astelo/server.json
 db=/var/lib/astelo/server.db
@@ -31,7 +31,7 @@ jq -e '.listen=="127.0.0.1:8080" and .database=="/var/lib/astelo/server.db" and 
 old=$(./"$service" --version)
 case $old in
   "$tag") echo "已是 $tag"; exit 0 ;;
-  v0.1.0-beta.1|v0.1.0-beta.2|v0.1.0-beta.3) ;;
+  v0.1.0-beta.1|v0.1.0-beta.2|v0.1.0-beta.3|v0.1.0-beta.4) ;;
   *) die "不支持从 $old 升级，请查阅对应版本说明" ;;
 esac
 key=/root/astelo-secrets/approval.key
@@ -43,7 +43,11 @@ stock_unit() {
   [[ -f $1 && ! -L $1 && $(sha256sum "$1" | awk '{print $1}') == "$2" &&
      -z $(systemctl show -p DropInPaths --value "${1##*/}") ]] || die "非默认单元：$1"
 }
-stock_unit "$unit" 3f75da428824cdd104cc607784f40c4cdfaa494c19a58381fc6432fd8b0f49f1
+if [[ $old == v0.1.0-beta.4 ]]; then
+  stock_unit "$unit" 60b0df8fb925ceccb6e0e1d1907ead17143b8ab4c20f1c38f720ac0577d14ca8
+else
+  stock_unit "$unit" 3f75da428824cdd104cc607784f40c4cdfaa494c19a58381fc6432fd8b0f49f1
+fi
 signer=astelo-signer.service
 signerUnit=/etc/systemd/system/$signer
 had_signer=no
@@ -87,11 +91,33 @@ echo "下载并校验 $name，备份目录：$work"
   if [[ $had_signer == yes ]]; then cp -p "$signerUnit" backup/; fi
 )
 backup=$work/backup
-# 只在同一文件系统中移动程序和页面。回滚绝不覆盖数据库或签名密钥。
+# 旧版不能打开 v2；仅在停服备份完整、开始迁移后才恢复原库。
+migrating=no
+started=no
+db_stamp() {
+  local files=("$db")
+  if [[ -s $db-wal ]]; then files+=("$db-wal"); fi
+  if [[ -s $db-journal ]]; then files+=("$db-journal"); fi
+  sha256sum "${files[@]}"
+}
 rollback() {
   trap - EXIT HUP INT TERM
-  echo "升级未完成，正在恢复原版；备份：$backup" >&2
+  echo "升级未完成，正在检查回退条件；备份：$backup" >&2
   systemctl stop "$service" || die '无法停止服务，请手动检查'
+  if [[ $started == yes ]]; then
+    actual=$(db_stamp) || die '无法核实新库，服务已停止，保留现状，请手动检查'
+    [[ $actual == "$migrated" ]] || die '新服务启动后数据库发生变化，已停止服务并保留新库，未自动降级；请核对新写入后手动处理'
+  fi
+  if [[ $migrating == yes ]]; then
+    # 隔离故障库及其日志，禁止将新 WAL 混入原库。
+    failed=$(mktemp -d /var/lib/astelo/.failed.XXXXXXXX)
+    for file in "$db" "$db-wal" "$db-shm" "$db-journal"; do
+      if [[ -e $file || -L $file ]]; then mv -T "$file" "$failed/${file##*/}"; fi
+    done
+    cp -p "$backup/server.db" "$db"
+    if [[ -e $backup/server.db-wal ]]; then cp -p "$backup/server.db-wal" "$db-wal"; fi
+    echo "已恢复停服备份；故障库：$failed" >&2
+  fi
   for item in "$service" dist; do
     if [[ -e $backup/$item ]]; then
       if [[ -e $item ]]; then mv -T "$item" "$work/failed-$item"; fi
@@ -103,8 +129,13 @@ rollback() {
   systemctl daemon-reload
   if [[ $was_enabled == yes ]]; then systemctl enable "$signer"; fi
   if [[ $was_active == yes ]]; then systemctl start "$signer"; fi
+  systemctl reset-failed "$service"
   systemctl start "$service"
-  exit 1
+  for _attempt in {1..15}; do
+    if ready; then echo "已回退到 $old，原服务已就绪" >&2; exit 1; fi
+    sleep 1
+  done
+  die '回退后未就绪，请检查服务日志和备份'
 }
 trap rollback EXIT
 trap 'exit 1' HUP INT TERM
@@ -114,6 +145,7 @@ if [[ $had_signer == yes ]]; then
   unlink "$signerUnit"
 fi
 # 停服后复制 SQLite 主库与可能仍存在的 WAL；升级期间勿运行其他写库命令。
+[[ ! -L $db-wal && ! -L $db-shm && ! -e $db-journal ]] || die '请检查 SQLite 日志文件'
 cp -p "$db" "$backup/"
 if [[ -e $db-wal ]]; then cp -p "$db-wal" "$backup/"; fi
 for item in "$service" dist; do
@@ -123,6 +155,10 @@ done
 install -m 0644 "$work/$name/deploy/systemd/$service.service" "$unit"
 systemctl daemon-reload
 runuser -u astelo -- "$base/$service" --config "$config" check-config
+migrating=yes
+runuser -u astelo -- "$base/$service" --config "$config" migrate
+migrated=$(db_stamp)
+started=yes
 systemctl start "$service"
 for _attempt in {1..15}; do
   if ready && [[ $(./"$service" --version) == "$tag" ]]; then

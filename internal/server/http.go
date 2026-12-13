@@ -2,6 +2,7 @@ package server
 
 import (
 	"astral/internal/protocol"
+	"astral/migrations"
 	"crypto/subtle"
 	"database/sql"
 	"errors"
@@ -27,7 +28,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
 	mux.HandleFunc("GET /readyz", func(w http.ResponseWriter, r *http.Request) {
 		var v int
-		if s.DB.QueryRow("pragma user_version").Scan(&v) != nil || v != 1 {
+		if s.DB.QueryRow("pragma user_version").Scan(&v) != nil || v != migrations.Version {
 			w.WriteHeader(503)
 			return
 		}

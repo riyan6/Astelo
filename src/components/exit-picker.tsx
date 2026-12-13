@@ -1,7 +1,7 @@
 import { useState } from "react"
 import { ArrowLeftRightIcon, RefreshCwIcon, ArrowDownNarrowWideIcon } from "lucide-react"
 import { toast } from "sonner"
-import { eligible, endpoint, useNetwork, type ForwardRule } from "@/lib/network"
+import { eligible, endpoint, ingress, useNetwork, type ForwardRule } from "@/lib/network"
 import { latency, latencyText, refreshSamples, useSampleTime } from "@/lib/latency"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
@@ -63,7 +63,8 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
         <SheetHeader className="pr-10">
           <SheetTitle>切换落地</SheetTitle>
           <SheetDescription className="break-all">
-            {line.name} · {endpoint(line.host, rule.port)}
+            {line.name} · {ingress(line, rule.port)}
+            {line.listenPort && <span className="block">监听 {endpoint(line.host, rule.port)}</span>}
           </SheetDescription>
         </SheetHeader>
         <div className="px-4 pb-3 border-b">

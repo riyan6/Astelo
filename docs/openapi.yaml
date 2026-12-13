@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.4
+  version: 0.1.0-beta.5
 servers:
 - url: "/api/v1"
 security:
@@ -954,6 +954,20 @@ components:
           type: string
         host:
           type: string
+          description: Agent 所在 VPS 地址，不含端口
+        entryHost:
+          type: string
+          description: 客户端连接的外部入口域名或 IP。固定映射的三个字段必须一起填写；直连时全部省略。
+        entryPort:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: 外部入口端口，不下发给 Agent
+        listenPort:
+          type: integer
+          minimum: 1
+          maximum: 65535
+          description: 对应 VPS 的固定监听端口，须与该线路规则的 port 一致
         region:
           type: string
         provider:
@@ -1022,6 +1036,7 @@ components:
         compatGroup:
           type: string
         port:
+          description: Agent 监听端口。固定映射线路必须与 listenPort 一致。
           type: integer
           minimum: 1
           maximum: 65535

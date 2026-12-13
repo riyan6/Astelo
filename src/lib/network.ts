@@ -44,7 +44,21 @@ type Asset = {
   remark: string
   expires: string
 }
-export type Line = Asset & { type: string; agent: string }
+export type Line = Asset & {
+  type: string
+  agent: string
+  entryHost?: string
+  entryPort?: number
+  listenPort?: number
+}
+
+// 只有对应的监听端口才显示映射，不能把旧的 Agent 回执误报成新入口。
+export function ingress(line: Line, port?: number) {
+  if (line.entryHost && line.entryPort && (!port || line.listenPort === port))
+    return endpoint(line.entryHost, line.entryPort)
+  return port ? endpoint(line.host, port) : line.host
+}
+
 export type ExitNode = Asset & {
   port: number
   protocol: "TCP" | "UDP"
@@ -290,11 +304,11 @@ export function useNetwork() {
   return {
     ...n,
     saveLine: (l: Line, rev: number, editing: boolean) => {
-      const { id, name, host, type, region, provider, remark, expires } = l
+      const { id, name, host, type, region, provider, remark, expires, entryHost, entryPort, listenPort } = l
       return write(
         editing ? "lines/" + id : "lines",
         editing ? "PUT" : "POST",
-        { id, name, host, type, region, provider, remark, expires },
+        { id, name, host, type, region, provider, remark, expires, entryHost, entryPort, listenPort },
         rev,
       )
     },

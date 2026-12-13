@@ -20,7 +20,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { endpoint, newId, useNetwork, type ForwardRule } from "@/lib/network"
+import { endpoint, ingress, newId, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -46,6 +46,9 @@ export function ForwardsPage() {
   const groupExits = tcpExits.filter((x) => x.compatGroup === group)
   const selected = groupExits.find((x) => x.id === exitId)
   const [port, setPort] = React.useState("")
+  const selectedLine = lines.find((line) => line.id === lineId)
+  const fixedPort = selectedLine?.listenPort
+  const conflict = fixedPort && rules.find((r) => r.lineId === lineId && r.id !== editing?.id)
   const [remark, setRemark] = React.useState("")
   const [error, setError] = React.useState("")
 
@@ -89,7 +92,7 @@ export function ForwardsPage() {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    const numericPort = Number(port)
+    const numericPort = fixedPort ?? Number(port)
     if (!lines.some((item) => item.id === lineId) || !selected) {
       setError("请选择有效的入口线路和同组的 TCP 落地")
       return
@@ -162,6 +165,7 @@ export function ForwardsPage() {
         [
           line?.name,
           line && endpoint(line.host, rule.port),
+          line && ingress(line, rule.port),
           exit?.name,
           exit && endpoint(exit.host, exit.port),
           exit?.region,
@@ -331,7 +335,7 @@ export function ForwardsPage() {
               <Table>
                 <TableHeader className="[&_th]:text-xs [&_th]:text-muted-foreground">
                   <TableRow className="bg-muted/40">
-                    <TableHead className="pl-4">入口线路 / 固定地址</TableHead>
+                    <TableHead className="pl-4">入口线路 / 监听</TableHead>
                     <TableHead>落地节点 / 目标地址</TableHead>
                     <TableHead>协议</TableHead>
                     <TableHead>状态</TableHead>
@@ -348,7 +352,8 @@ export function ForwardsPage() {
                         <TableCell className="py-4 pl-4">
                           <div className="font-medium">{line?.name ?? "线路已不存在"}</div>
                           <div className="mt-1 font-mono text-xs text-muted-foreground">
-                            {line ? endpoint(line.host, rule.port) : "—"}
+                            {line ? ingress(line, rule.port) : "—"}
+                            {line?.listenPort && <div>监听 {endpoint(line.host, rule.port)}</div>}
                           </div>
                         </TableCell>
                         <TableCell>
@@ -387,7 +392,8 @@ export function ForwardsPage() {
                           {line?.name ?? "线路已不存在"}
                         </div>
                         <div className="mt-1 break-all font-mono text-xs text-muted-foreground">
-                          {line ? endpoint(line.host, rule.port) : "—"}
+                          {line ? ingress(line, rule.port) : "—"}
+                          {line?.listenPort && <div>监听 {endpoint(line.host, rule.port)}</div>}
                         </div>
                       </div>
                       {ruleStatus(rule)}
@@ -415,7 +421,7 @@ export function ForwardsPage() {
         <DrawerContent>
           <DrawerHeader>
             <DrawerTitle>{editing ? "编辑转发" : "新增转发"}</DrawerTitle>
-            <DrawerDescription>配置入口端口和要连接的落地节点。</DrawerDescription>
+            <DrawerDescription>选择入口线路和落地，固定映射将沿用线路的监听端口。</DrawerDescription>
           </DrawerHeader>
           <form
             id="forward-form"
@@ -429,29 +435,43 @@ export function ForwardsPage() {
                 className={selectClass}
                 disabled={editing?.enabled}
                 value={lineId}
-                onChange={(e) => setLineId(e.target.value)}
+                onChange={(e) => {
+                  setLineId(e.target.value)
+                  setError("")
+                }}
                 required
               >
                 <option value="">请选择入口线路</option>
                 {lines.map((line) => (
                   <option key={line.id} value={line.id}>
-                    {line.name} · {line.host}
+                    {line.name} · {ingress(line)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="flex flex-col gap-2">
-              <Label htmlFor="forward-port">入口端口</Label>
+              <Label htmlFor="forward-port">监听端口</Label>
               <Input
                 id="forward-port"
                 type="number"
                 min="1"
                 max="65535"
                 required
-                value={port}
+                readOnly={!!fixedPort}
+                value={fixedPort ?? port}
                 onChange={(e) => setPort(e.target.value)}
                 placeholder="例如 10001"
               />
+              {selectedLine && fixedPort && (
+                <p className="break-all text-xs leading-5 text-muted-foreground">
+                  入口 {ingress(selectedLine)} → 监听 {endpoint(selectedLine.host, fixedPort)}
+                </p>
+              )}
+              {conflict && (
+                <p className="text-sm text-destructive">
+                  此入口已有转发，请在原规则上切换落地。
+                </p>
+              )}
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="forward-group">兼容分组</Label>
@@ -517,7 +537,7 @@ export function ForwardsPage() {
             )}
           </form>
           <DrawerFooter>
-            <Button type="submit" disabled={busy || !selected} form="forward-form">
+            <Button type="submit" disabled={busy || !selected || !!conflict} form="forward-form">
               保存
             </Button>
             <DrawerClose render={<Button type="button" variant="outline" />}>取消</DrawerClose>

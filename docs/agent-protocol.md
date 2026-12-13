@@ -23,7 +23,7 @@ POST /agent/v1/sync 的首次请求如下。seq 必须为正且高于此前接�
 {"bindingId":"b","seq":1,"version":"1.0.0","runtime":"unknown","issues":[],"applied":null,"rejected":null,"applying":null}
 ```
 
-响应包含 serverTime、bindingId、lineUid、desiredRev、catalogRev、measurementEnabled、refreshJobId、snapshot 和 sha256。无待领配置时 snapshot 为 null，sha256 为空字符串。快照 schema 为 1，内容包括 lineUid、revision、listeners。监听项包含 ruleId、port、epoch 和上述 Target 的全部字段。按原始快照字节验 SHA-256。rev 0 表示真实空快照。
+响应包含 serverTime、bindingId、lineUid、desiredRev、catalogRev、measurementEnabled、refreshJobId、snapshot 和 sha256。无待领配置时 snapshot 为 null，sha256 为空字符串。快照 schema 为 1，内容包括 lineUid、revision、listeners。监听项包含 ruleId、port、epoch 和上述 Target 的全部字段。按原始快照字节验 SHA-256。rev 0 表示真实空快照。外部映射不进入快照，port 只表示本机监听端口。allowedPorts 沿用本机白名单；1–1023 仅允许逐个指定（如 [[443,443]]），不允许覆盖低端口的范围。低端口还需要系统许可，不能抢占已被其他服务占用的端口。
 
 - 每次同步携带当前实际运行状态 unknown、ready 或 degraded，issues 列出缺失端口。applied、applying、rejected 各自使用 revision 和 sha256，rejected 还携带 code。只有 ready 能推进确认。
 - 接收后对非零版本发送 applying 进度，如已被更高版本替代则重新获取。整批应用完成后立即发送新 seq。HTTP 200 只表示报告已处理。拒绝后保存 rejected，直到收到更高版本。

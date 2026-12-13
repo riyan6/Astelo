@@ -82,3 +82,39 @@ func TestCrashBoundary(t *testing.T) {
 		t.Fatal("accepted corrupted snapshot")
 	}
 }
+
+func TestExplicitListenPort(t *testing.T) {
+	dir := t.TempDir()
+	token := filepath.Join(dir, "token")
+	if err := os.WriteFile(token, []byte(base64.RawURLEncoding.EncodeToString(make([]byte, 32))), 0600); err != nil {
+		t.Fatal(err)
+	}
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{ServerURL: "https://127.0.0.1", Listen: "127.0.0.1", Line: "L", Binding: "B", TokenFile: token, StateDir: dir, PublicKey: base64.RawStdEncoding.EncodeToString(pub)}
+	for _, ports := range [][][2]int{{{0, 0}}, {{1, 1023}}, {{1023, 1024}}, {{1, 65535}}, {{443, 443}, {443, 443}}, {{65536, 65536}}} {
+		cfg.Ports = ports
+		if _, err = New(cfg); err == nil {
+			t.Fatalf("accepted invalid range: %v", ports)
+		}
+	}
+	cfg.Ports = [][2]int{{1, 1}, {443, 443}, {1023, 1023}, {1024, 65535}}
+	a, err := New(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target := protocol.Target{Host: "landing.example", Port: 8443}
+	target.Signature = base64.RawStdEncoding.EncodeToString(ed25519.Sign(priv, target.Message()))
+	for _, port := range []int{1, 443, 1023, 65535, 442, 444} {
+		body, err := json.Marshal(protocol.Snapshot{Line: "L", Schema: 1, Routes: []protocol.Route{{Listen: port, Rule: "R", Target: target}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = a.validate(body, &protocol.Version{Hash: protocol.Hash(body)})
+		if (port == 442 || port == 444) != (err != nil) {
+			t.Fatal(port, err)
+		}
+	}
+}

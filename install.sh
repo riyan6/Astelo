@@ -2,7 +2,7 @@
 # Astelo first install. Download and run this file with Bash, as root.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.4
+tag=v0.1.0-beta.5
 repo=https://github.com/riyan6/Astelo
 server=/opt/astelo/astelo-server
 secrets=/root/astelo-secrets
@@ -13,6 +13,7 @@ bash install.sh                                      交互式安装
 bash install.sh server [--domain HOST] [--email EMAIL] [--caddy] [--yes]
 bash install.sh issue LINE-01                        在管理机签发绑定文件
 bash install.sh agent [--bundle FILE] [--listen-ip IP] [--ports 10001-10002] [--deny-ips IP,IP] [--yes]
+--ports 默认 10001-10002。低于 1024 仅接受单个端口，并为本机 Agent 授予 CAP_NET_BIND_SERVICE。
 --yes 不进行交互。管理端自动生成密码，Agent 读取独立绑定文件。
 --caddy 仅用于没有反向代理的全新 Debian / Ubuntu 管理机。
 HELP
@@ -128,11 +129,19 @@ else
   suggested=$(ip -o -4 addr show scope global | awk 'NR==1 {split($4,a,"/"); print a[1]}')
   ask listen '入口机网卡 IP' "$suggested"
   [[ -n $listen ]] && ip -o addr show | awk -v ip="$listen" '{split($4,a,"/");if(a[1]==ip) found=1} END{exit !found}' || die '请用 --listen-ip 指定本机已有的网卡地址'
-  ask ports '允许监听的端口或连续范围' 10001-10002
-  [[ $ports =~ ^[1-9][0-9]{3,4}(-[1-9][0-9]{3,4})?$ ]] || die '端口示例 10001 或 10001-10002'
+  ask ports '允许监听的端口或连续范围（低于 1024 仅限单个端口，授予 CAP_NET_BIND_SERVICE）' 10001-10002
+  [[ $ports =~ ^[1-9][0-9]{0,4}(-[1-9][0-9]{0,4})?$ ]] || die '端口示例 10001 或 10001-10002'
   first=${ports%-*}
   last=${ports#*-}
-  ((first>=1024 && first<=last && last<=65535)) || die '端口范围应在 1024–65535 内'
+  ((first<=last && last<=65535)) || die '端口范围应在 1–65535 内'
+  if ((first<1024)); then
+    [[ $ports == "$first" ]] || die '低于 1024 时请明确指定单个监听端口'
+    drop=/etc/systemd/system/astelo-agent.service.d
+    [[ ! -L $drop && ! -e $drop/low-port.conf && ! -L $drop/low-port.conf ]] || die '请检查已有 Agent 覆盖配置'
+    sockets=$(ss -H -ltn "sport = :$first")
+    [[ -z $sockets ]] || die "本机 TCP $first 已有监听，未改动原服务，请核对地址和端口"
+    echo "仅为 astelo-agent.service 开启 CAP_NET_BIND_SERVICE；本地白名单限 TCP $first"
+  fi
   ask deny '禁止访问的管理机及其他入口 IP，多个用英文逗号分隔'
   [[ -n $deny ]] || die '请通过 --deny-ips 提供管理机及其他入口的实际 IP'
 fi
@@ -182,6 +191,11 @@ else
   jq '.tokenFile="/etc/astelo-agent/agent.token"' "$tmp/config.json" > "$tmp/final.json"
   install -g astelo-agent -m 640 "$tmp/final.json" /etc/astelo-agent/config.json
   runuser -u astelo-agent -- /opt/astelo/astelo-agent check-config
+  if ((first<1024)); then
+    mkdir -p -m 0755 "$drop"
+    install -m 0644 "$dir/deploy/low-port.conf" "$drop/low-port.conf"
+    systemctl daemon-reload
+  fi
 fi
 systemctl enable --now "$service"
 if [[ $role == server ]]; then

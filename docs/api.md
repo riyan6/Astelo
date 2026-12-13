@@ -38,7 +38,23 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 只修改目标。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
-资产共有 id、name、region、host、provider、expires、remark。线路另有 type。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+资产共有 id、name、region、host、provider、expires、remark。线路另有 type 和可选的固定入口映射。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+
+## 直连与固定映射
+
+线路的 host 始终是 Agent 所在 VPS 地址。直连时不填映射字段，每条规则的 port 独立设置。若服务商已把一个外部入口转到 VPS 的固定端口，在同一条线路上填写这三个字段：
+
+```json
+{"id":"L","name":"专线","region":"日本","host":"vps.example","entryHost":"iepl.example","entryPort":35896,"listenPort":18986}
+```
+
+客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地仅提交新的 exitId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。固定映射只允许一条规则，停用也保留端口。PUT 线路是完整替换，去掉这三个字段即回到直连，不会改已有监听。备份保留这些可选字段，旧备份按直连恢复。
+
+- 422 LISTEN_PORT_MISMATCH：规则与固定监听端口不一致。
+- 409 LISTENER_CONFLICT：入口或监听位置重复；需要切换时应操作已有规则。
+- 409 LISTENER_IN_USE：现有转发的端口与新映射不符，先处理原转发。
+- 409 ENTRY_CONFLICT：已有落地与外部入口端点完全相同。
+- Agent 独立检查本地端口授权和占用。管理端保存成功不表示外部映射生效。
 
 ## 落地与转发
 

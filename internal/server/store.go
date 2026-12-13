@@ -85,8 +85,13 @@ func Open(file string) (*Server, error) {
 		switch v {
 		case 0:
 			t.exec(migrations.SQL)
+			fallthrough
 		case 1:
 			t.exec("select compat_group,signature from exits limit 0")
+			t.exec(migrations.FixedEntry)
+			fallthrough
+		case migrations.Version:
+			t.exec("select entry_host,entry_port,listen_port from lines limit 0")
 		default:
 			panic(fmt.Errorf("unsupported database version %d", v))
 		}

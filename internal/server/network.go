@@ -22,7 +22,10 @@ type Asset struct {
 }
 type Line struct {
 	Asset
-	Type string `json:"type"`
+	Type       string `json:"type"`
+	EntryHost  string `json:"entryHost,omitempty"`
+	EntryPort  int    `json:"entryPort,omitempty"`
+	ListenPort int    `json:"listenPort,omitempty"`
 }
 type Exit struct {
 	Asset
@@ -54,9 +57,9 @@ func (t tx) revision() int64 {
 }
 func (t tx) backup() Backup {
 	b := Backup{2, []Line{}, []Exit{}, []Rule{}}
-	t.each("select id,name,region,provider,host,expires,remark,type from lines order by rowid", nil, func(r *sql.Rows) {
+	t.each("select id,name,region,provider,host,expires,remark,type,entry_host,entry_port,listen_port from lines order by rowid", nil, func(r *sql.Rows) {
 		var l Line
-		check(r.Scan(&l.ID, &l.Name, &l.Region, &l.Provider, &l.Host, &l.Expires, &l.Remark, &l.Type))
+		check(r.Scan(&l.ID, &l.Name, &l.Region, &l.Provider, &l.Host, &l.Expires, &l.Remark, &l.Type, &l.EntryHost, &l.EntryPort, &l.ListenPort))
 		b.Lines = append(b.Lines, l)
 	})
 	t.each("select id,name,region,provider,host,expires,remark,port,protocol,ip_type,compat_group from exits order by rowid", nil, func(r *sql.Rows) {
@@ -203,10 +206,9 @@ func (a *Asset) validate() {
 	}
 }
 func (t tx) addLine(l Line) {
-	l.validate()
-	l.Type = clean(l.Type, 100)
+	t.validateLine(&l)
 	uid := random(18)
-	t.exec("insert into lines(id,uid,name,region,provider,host,type,expires,remark) values(?,?,?,?,?,?,?,?,?)", l.ID, uid, l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark)
+	t.exec("insert into lines(id,uid,name,region,provider,host,type,expires,remark,entry_host,entry_port,listen_port) values(?,?,?,?,?,?,?,?,?,?,?,?)", l.ID, uid, l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort)
 	b := encode(protocol.Snapshot{Schema: 1, Line: uid, Routes: []protocol.Route{}})
 	t.exec("insert into snapshots values(?,0,?,?,?)", uid, b, protocol.Hash(b), now())
 }
@@ -249,7 +251,14 @@ func (t tx) rule(a Rule, old *Rule, force bool) bool {
 	a.Remark = clean(a.Remark, 500)
 	a.Group = strings.ToLower(strings.TrimSpace(a.Group))
 	var host, group, proto, sig string
-	require(t.scan("select id,host from lines where id=?", []any{a.Line}, &a.Line, &host) && t.scan("select id,compat_group,protocol,signature from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig), "线路或落地不存在")
+	var fixed int
+	require(t.scan("select id,host,listen_port from lines where id=?", []any{a.Line}, &a.Line, &host, &fixed) && t.scan("select id,compat_group,protocol,signature from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig), "线路或落地不存在")
+	if fixed != 0 && a.Port != fixed {
+		fail(422, "LISTEN_PORT_MISMATCH", fmt.Sprintf("该线路的固定监听端口为 %d", fixed))
+	}
+	if t.otherMapping(a.Line, host, a.Port) || t.scan("select 1 from rules where line_host=? and port=? and id<>?", []any{host, a.Port, a.ID}, new(int)) {
+		fail(409, "LISTENER_CONFLICT", "监听端口已占用，请直接切换原转发的落地")
+	}
 	if proto != "TCP" {
 		fail(422, "UNSUPPORTED_PROTOCOL", "仅支持 TCP")
 	}

@@ -1,16 +1,18 @@
 # Astelo 运行架构
 
-两个 Go 程序分别位于 [cmd/server](../cmd/server) 和 [cmd/agent](../cmd/agent)。浏览器、入口都经同源 HTTPS 访问管理机。客户端直接连入口，Agent 只复制字节。落地看到入口地址。系统不参与客户端认证，不增加 PROXY 头，不处理 UDP。
+两个 Go 程序分别位于 [cmd/server](../cmd/server) 和 [cmd/agent](../cmd/agent)。浏览器、入口都经同源 HTTPS 访问管理机。客户端可以直连 Agent 所在 VPS，也可以经服务商的固定入口映射连接。Agent 只复制字节，落地看到的是该 VPS 的出口地址。系统不参与客户端认证，不增加 PROXY 头，不处理 UDP。
 
 ## 管理机
 
-[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)，不能预先执行设计稿。
+[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql) 和 [002_fixed_entry.sql](../migrations/002_fixed_entry.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1 升到 2，已有线路默认为直连，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
 
 [write.go](../internal/server/write.go) 在检查幂等记录后检查全局版本。事务内更新业务、操作、审计和首次响应，失败全部回滚。[network.go](../internal/server/network.go) 按端口排序生成线路快照，仅发布发生变化的线路。控制面新配置可在离线期间继续提交。最后确认版本至最新版本的快照并集保护尚不能释放的端口和资产。确认下线前禁止换绑。
 
 每条规则和 TCP 落地各有一个 compatGroup。组是管理员声明的客户端配置兼容关系。数据库组合外键和管理 API 同时校验，停用规则仍然占用端口。运行中禁止改组，先停用并收到撤下确认。组内协议参数是否真正兼容由管理员负责。禁止将认证资料放进名称、备注和组标识。
 
 ## 入口
+
+固定映射由上游提供商维护，Astelo 不控制它。线路保存外部入口（entryHost、entryPort）、VPS 地址（host）和固定监听端口（listenPort）。[entry.go](../internal/server/entry.go) 校验冲突；只向 Agent 下发启用规则的本地 port 与落地，外部地址或端口变更不触发监听变更。直连线路仍可配置多条不同端口的规则。监听地址由 Agent 本地 listenIp 决定，并不使用外部入口地址绑定。
 
 [engine.go](../internal/forward/engine.go) 使用串行提交锁与短临界区。监听器按本机端口复用。接收后在登记会话的同一临界区取得目标副本，拨号和复制均在锁外。旧监听通过指针身份判断是否还有效。客户到落地和反方向均使用原生 TCPConn。正常 EOF 向另一端 CloseWrite，反向最多再等待 30 分钟。健康全双工连接没有固定空闲期限。连接异常关闭双端，等待复制任务退出并注销。默认总额度 1024、每端口 512，超额关闭新连接。拨号含 DNS 预算 5 秒。
 

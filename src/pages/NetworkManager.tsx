@@ -22,6 +22,7 @@ import {
   newId,
   validateHost,
   endpoint,
+  ingress,
   type Line,
   type ExitNode,
 } from "@/lib/network"
@@ -89,6 +90,8 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         item.provider,
         item.host,
         "port" in item ? endpoint(item.host, item.port) : item.type,
+        "agent" in item ? ingress(item) : "",
+        "agent" in item && item.listenPort ? endpoint(item.host, item.listenPort) : "",
         item.remark,
       ].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
   )
@@ -116,7 +119,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           },
     )
   }
-  function setField(key: string, value: string | number) {
+  function setField(key: string, value: string | number | undefined) {
     setDraft((current) => (current ? { ...current, [key]: value } : current))
   }
   async function submit(event: FormEvent) {
@@ -136,8 +139,21 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         name: draft.name.trim(),
         host: draft.host.trim(),
       }
-      if ("agent" in cleaned) await saveLine(cleaned, rev, editing)
-      else {
+      if ("agent" in cleaned) {
+        cleaned.entryHost = cleaned.entryHost?.trim()
+        if (cleaned.entryHost || cleaned.entryPort || cleaned.listenPort) {
+          if (
+            !cleaned.entryHost ||
+            !validateHost(cleaned.entryHost) ||
+            !cleaned.entryPort ||
+            !cleaned.listenPort
+          )
+            throw new Error("请完整填写入口地址、入口端口和监听端口，直连线路可全部留空")
+          if (rules.some((r) => r.lineId === cleaned.id && r.port !== cleaned.listenPort))
+            throw new Error("现有转发使用了其他监听端口，请先处理原转发")
+        }
+        await saveLine(cleaned, rev, editing)
+      } else {
         const old = exits.find((x) => x.id === cleaned.id)
         const affected = rules.filter((r) => r.exitId === cleaned.id)
         if (
@@ -321,10 +337,15 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                         </div>
                         <div
                           className="truncate text-xs text-muted-foreground"
-                          title={"port" in item ? endpoint(item.host, item.port) : item.host}
+                          title={"port" in item ? endpoint(item.host, item.port) : ingress(item)}
                         >
-                          {item.id} · {"port" in item ? endpoint(item.host, item.port) : item.host}
+                          {item.id} · {"port" in item ? endpoint(item.host, item.port) : ingress(item)}
                         </div>
+                        {"agent" in item && item.listenPort && (
+                          <div className="truncate text-xs text-muted-foreground" title={endpoint(item.host, item.listenPort)}>
+                            监听 {endpoint(item.host, item.listenPort)}
+                          </div>
+                        )}
                         {"port" in item && (
                           <div className="text-xs text-muted-foreground">
                             {item.protocol === "UDP"
@@ -473,7 +494,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                 </div>
               </div>
               <div className="grid min-w-0 gap-2">
-                <Label htmlFor="field-host">地址 *</Label>
+                <Label htmlFor="field-host">{isLine ? "Agent 所在 VPS 地址" : "落地地址"} *</Label>
                 <Input
                   id="field-host"
                   required
@@ -483,6 +504,62 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   onChange={(event) => setField("host", event.target.value)}
                 />
               </div>
+              {"agent" in draft && (
+                <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3">
+                  <legend className="px-1 text-sm font-medium">固定入口映射（可选）</legend>
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    直连线路留空，端口在转发中设置。已有 IEPL 等固定映射时，填写服务商给你的入口和 VPS 实际接收的端口。
+                  </p>
+                  <div className="grid min-w-0 gap-2">
+                    <Label htmlFor="entry-host">入口地址</Label>
+                    <Input
+                      id="entry-host"
+                      value={draft.entryHost ?? ""}
+                      spellCheck={false}
+                      placeholder="客户端连接的域名或 IP"
+                      onChange={(e) => setField("entryHost", e.target.value)}
+                    />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="grid min-w-0 gap-2">
+                      <Label htmlFor="entry-port">入口端口</Label>
+                      <Input
+                        id="entry-port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        placeholder="对外端口"
+                        value={draft.entryPort ?? ""}
+                        onChange={(e) =>
+                          setField("entryPort", e.target.value ? Number(e.target.value) : undefined)
+                        }
+                      />
+                    </div>
+                    <div className="grid min-w-0 gap-2">
+                      <Label htmlFor="listen-port">监听端口</Label>
+                      <Input
+                        id="listen-port"
+                        type="number"
+                        min={1}
+                        max={65535}
+                        placeholder="VPS 本地端口"
+                        value={draft.listenPort ?? ""}
+                        onChange={(e) =>
+                          setField("listenPort", e.target.value ? Number(e.target.value) : undefined)
+                        }
+                      />
+                    </div>
+                  </div>
+                  {draft.entryHost && !!draft.entryPort && draft.host && !!draft.listenPort && (
+                    <p className="break-all rounded-md bg-muted p-2 font-mono text-xs leading-5">
+                      {ingress(draft)} → {endpoint(draft.host, draft.listenPort)}
+                    </p>
+                  )}
+                  <p className="text-xs leading-5 text-muted-foreground">
+                    保存线路不会启动监听。请确保端口空闲且在 Agent 允许范围内。
+                  </p>
+                </fieldset>
+              )}
               {"port" in draft && (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="grid min-w-0 gap-2">

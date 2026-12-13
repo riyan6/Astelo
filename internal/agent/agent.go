@@ -73,7 +73,8 @@ func New(c Config) (*Agent, error) {
 				return nil, errors.New("overlapping listen range")
 			}
 		}
-		if p[0] < 1024 || p[1] > 65535 || p[0] > p[1] {
+		// 低端口必须在本机配置中逐个指定，不能用端口段批量放行。
+		if p[0] < 1 || p[1] > 65535 || p[0] > p[1] || (p[0] < 1024 && p[0] != p[1]) {
 			return nil, errors.New("invalid listen range")
 		}
 	}
