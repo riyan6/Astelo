@@ -20,15 +20,19 @@
 - 管理机通过命令行集中审核并签名目标地址，入口用公钥验证。页面区分期望配置、上次确认结果和离线状态。
 - 入口实测 TCP 建连耗时，按 1 小时、24 小时和 7 天查看趋势。TCP 连接失败率与网络丢包率含义不同。
 
-## 第一次部署
+## 一键安装
 
-建议先用一台管理机、一台入口、两个已获授权的测试目标和空闲端口。测试期间保留原来的转发服务。
+Linux + systemd，以 root 身份在每台机器执行。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。
 
-1. 按每台机器的架构下载对应的 `.tar.gz` 和 `SHA256SUMS`。包内包含两个程序、前端 `dist/`、systemd 单元、安装脚本及配置模板。无需在 VPS 安装 Go 或 Node。
-2. 在管理机安装 Server，配置 HTTPS、初始化管理员、创建线路和落地。审核落地并签发该线路的 Agent 凭据。
-3. 在入口安装 Agent，填写管理地址、公钥、凭据和本机允许监听的范围。确认上线后再启用测试规则。
+```bash
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.2/install.sh -o /root/install.sh && bash /root/install.sh
+```
 
-[完整命令、检查点和回退步骤](docs/deployment.md)。仅支持 TCP 转发，未实现 UDP。管理机失联期间旧转发可能继续运行，紧急停用需直接控制入口。当前版本用于预发布测试。
+1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
+2. 在网页添加入口，按真实线路编号执行 `bash /root/install.sh issue LINE-01`。将生成的 `/root/astelo-secrets/LINE-01.binding.json` 安全传到入口机的 `/root/binding.json`，权限设为 600。
+3. **入口机选 2**。确认网卡地址、允许监听的端口和禁止访问的管理机及其他入口 IP。在管理机审核落地，再启用转发。落地无需安装。
+
+[AI 无人值守参数、集中审核与回退](docs/deployment.md)。测试时先用空闲端口，保留原转发程序。
 
 ## 从源码构建
 
@@ -42,7 +46,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.1` 可生成双架构归档和 SHA-256 清单。推送版本标签后，[发布工作流](.github/workflows/release.yml) 在 Linux 上测试、打包并发布附件，含预发布后缀的标签标记为 Pre-release。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.2` 可生成双架构归档和 SHA-256 清单。推送版本标签后，[发布工作流](.github/workflows/release.yml) 在 Linux 上测试、打包并发布附件，含预发布后缀的标签标记为 Pre-release。
 
 ## 开发资料
 

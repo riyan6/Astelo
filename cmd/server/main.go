@@ -93,8 +93,19 @@ func run() error {
 	case "migrate":
 		return nil
 	case "admin":
+		if len(args) == 4 && args[1] == "init" && args[3] == "--password-stdin" {
+			data, err := io.ReadAll(io.LimitReader(os.Stdin, 515))
+			if err != nil {
+				return err
+			}
+			pass := bytes.TrimSuffix(bytes.TrimSuffix(data, []byte("\n")), []byte("\r"))
+			if bytes.ContainsAny(pass, "\r\n") {
+				return errors.New("expected a single password line")
+			}
+			return s.Admin(args[2], string(pass), false)
+		}
 		if len(args) != 3 || args[1] != "init" && args[1] != "reset" {
-			return errors.New("admin init|reset EMAIL")
+			return errors.New("admin init EMAIL [--password-stdin] or admin reset EMAIL")
 		}
 		fmt.Fprint(os.Stderr, "Password: ")
 		pass, e := term.ReadPassword(int(os.Stdin.Fd()))
@@ -104,11 +115,19 @@ func run() error {
 		return s.Admin(args[2], string(pass), args[1] == "reset")
 	case "agent":
 		if len(args) != 3 {
-			return errors.New("agent issue|revoke|confirm-retired LINE")
+			return errors.New("agent issue|bundle|revoke|confirm-retired LINE")
 		}
-		m, e := s.Binding(args[1], args[2])
+		action := args[1]
+		if action == "bundle" {
+			action = "issue"
+		}
+		m, e := s.Binding(action, args[2])
 		if e != nil {
 			return e
+		}
+		if args[1] == "bundle" {
+			m["serverUrl"] = c.PublicOrigin
+			m["publicKey"] = c.PublicKey
 		}
 		return json.NewEncoder(os.Stdout).Encode(m)
 	case "review", "approve":

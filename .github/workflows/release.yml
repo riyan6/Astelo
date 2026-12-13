@@ -24,6 +24,7 @@ jobs:
       - run: go test ./... && go test -race ./... && go vet ./...
       - name: Build and verify Linux archives
         run: |
+          bash -n install.sh
           bash -n deploy/install.sh
           bash scripts/package.sh "$GITHUB_REF_NAME"
           cd release
@@ -48,12 +49,15 @@ jobs:
           chmod 600 agent.token
           jq --arg k "$key" '.publicKey=$k | .tokenFile="agent.token"' deploy/examples/agent.json > agent.json
           ./astelo-agent --config agent.json check-config
+      - name: Test interactive Server and unattended Agent on systemd
+        run: sudo bash scripts/test-install.sh github-runner
       - uses: actions/upload-artifact@v4
         with:
           name: packages
           path: |
             release/*.tar.gz
             release/SHA256SUMS
+            release/install.sh
           if-no-files-found: error
   publish:
     needs: build
@@ -78,4 +82,4 @@ jobs:
           if [[ $GITHUB_REF_NAME == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --verify-tag "${flags[@]}" \
             --title "Astelo $GITHUB_REF_NAME" --notes-file ../docs/release-notes.md \
-            *.tar.gz SHA256SUMS
+            *.tar.gz SHA256SUMS install.sh

@@ -1,8 +1,47 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.1` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.2` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
+
+## 快速安装和 AI 无人值守部署
+
+**先读这里**。一键安装与下方第 1–4 节手动安装二选一。脚本成功后不需要再次生成密钥或初始化管理员。脚本适用于全新 Linux systemd 主机，支持 AMD64 和 ARM64。Debian / Ubuntu 会通过 apt 补齐缺少的依赖，其他系统需预装 Bash、curl、jq、tar、gzip、coreutils、util-linux、iproute2 和 useradd。
+
+在管理机和每台入口机的 root 终端分别下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
+
+```bash
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.2/install.sh -o /root/install.sh
+bash /root/install.sh
+```
+
+### 管理机
+
+```bash
+bash /root/install.sh server --yes --domain panel.example.com --email admin@example.org
+```
+
+- 替换管理域名和邮箱。已有反代时默认保留原配置，按第 3 节转发至 127.0.0.1:8080。空机如需自动签发 HTTPS，在命令末尾加 `--caddy`。仅用于域名已经解析到本机、80/443 空闲且对外可达、apt 源提供 Caddy 的环境。脚本不会改防火墙，已有 Caddy 时请自行添加站点。
+- 首次安装自动创建签名密钥、SQLite 和管理员。随机密码保存在 `/root/astelo-secrets/admin-password`。由管理员通过私密终端读取并保存到密码管理器，随后移除明文副本。禁止把初始密码、签名私钥、绑定文件内容输出到部署日志或 AI 对话。
+- 确认 `https://你的域名/readyz` 返回 200。登录网页并新建入口。每条线路只执行一次 issue，下面用 LINE-01 举例。签发文件包含管理地址、公钥、线路身份与独立 token，必须经可信通道传给对应主机。旧版 agent issue 生成的三字段文件只能用于下方手动安装。
+
+```bash
+bash /root/install.sh issue LINE-01
+scp /root/astelo-secrets/LINE-01.binding.json root@entry.example.com:/root/binding.json
+```
+
+### 入口机
+
+```bash
+chmod 600 /root/binding.json
+bash /root/install.sh agent --yes --bundle /root/binding.json   --listen-ip 192.0.2.10 --ports 10001-10002 --deny-ips 192.0.2.1,192.0.2.11
+```
+
+- 将示例地址改成实际值。`--listen-ip` 使用本机真实网卡地址，多网卡请显式指定。`--ports` 接受单个端口或一段连续范围，默认 10001–10002。`--deny-ips` 必填，列出管理机及其他入口的 IP，英文逗号分隔。绑定文件须归 root 所有，权限 600 或 400。
+- 正常退出表示本地已提交首份配置。在网页核对入口在线和确认版本。退出码 2 表示 Agent 服务已启动，但 10 秒内尚未确认同步。请先检查管理域名、HTTPS 和 `journalctl -u astelo-agent -n 50`。脚本拒绝覆盖已有文件，不要通过删除状态目录强制重装。同步成功后移除两端临时绑定文件，保留 /etc 下的 token。
+- 网页录入落地，按下方第 3 节的 review 和 approve 命令集中审核。不要自动批准未经核对的地址。之后直接跳到第 5 节验证平滑与强制切换。
+
+## 手动安装（备用）
 
 ## 1. 在管理机和入口分别下载
 
@@ -16,7 +55,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.1
+  tag=v0.1.0-beta.2
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -36,7 +75,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.1-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.2-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。

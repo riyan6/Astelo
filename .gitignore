@@ -39,3 +39,5 @@ dist-ssr
 /server.json
 /config.json
 /binding.json
+
+*.binding.json
