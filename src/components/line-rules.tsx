@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react"
 import { CheckIcon, SearchIcon } from "lucide-react"
 import { toast } from "sonner"
 import { latency, latencyText, useSampleTime } from "@/lib/latency"
-import { eligible, endpoint, ingress, newId, proxyProtocolLabel, sameProtocol, useNetwork, type ForwardRule, type Line } from "@/lib/network"
+import { eligible, endpoint, ingress, localPortConflict, newId, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule, type Line } from "@/lib/network"
 import { LineStatus } from "./line-status"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
@@ -71,6 +71,7 @@ function LineDestinations({ line, rule }: { line: Line; rule: ForwardRule }) {
   const applied = lineStates.find((s) => s.lineId === line.id)?.appliedListeners?.find((r) => r.ruleId === rule.id)
   const protocol = proxyProtocolLabel(line.type)
   const matches = exits.filter((x) => eligible(rule, x, line))
+  const pending = exits.some((x) => pendingLocal(line, x, rule.compatGroup))
   const currentAllowed = matches.some((x) => x.id === rule.exitId)
   const term = query.trim().toLowerCase()
   const shown = matches.filter((x) =>
@@ -124,7 +125,8 @@ function LineDestinations({ line, rule }: { line: Line; rule: ForwardRule }) {
           )
         })}
       </div>
-      {!shown.length && (
+      {pending && <p className="pt-3 text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
+      {!shown.length && (!pending || term) && (
         <p className="py-3 text-center text-xs text-muted-foreground">
           {!protocol ? "请先编辑本线路，补录线路类型。" : term ? "没有匹配的落地" : "本组暂无同协议 TCP 落地，请核对落地的线路类型。"}
         </p>
@@ -142,11 +144,13 @@ function FirstRule({ line }: { line: Line }) {
   const [exitId, setExitId] = useState("")
   const [error, setError] = useState("")
   const protocol = proxyProtocolLabel(line.type)
-  const nodes = exits.filter((x) => x.protocol === "TCP" && sameProtocol(line, x))
+  const nodes = exits.filter((x) => selectable(line, x))
+  const pending = exits.some((x) => pendingLocal(line, x))
   const exit = nodes.find((x) => x.id === exitId)
+  const portTaken = localPortConflict(exits, line.id, line.listenPort || Number(port))
   async function create(event: FormEvent) {
     event.preventDefault()
-    if (!exit || busy) return
+    if (!exit || busy || portTaken) return
     try {
       await saveRule({
         id: newId(), lineId: line.id, port: line.listenPort || Number(port), exitId: exit.id,
@@ -162,14 +166,16 @@ function FirstRule({ line }: { line: Line }) {
       <Label htmlFor="first-listener">监听端口</Label>
       <Input id="first-listener" required type="number" min={1} max={65535} readOnly={!!line.listenPort}
         value={line.listenPort || port} onChange={(e) => setPort(e.target.value)} />
+      {portTaken && <p role="alert" className="text-destructive">监听端口已被本机落地占用，请更换端口。</p>}
       <Label htmlFor="first-target">落地节点</Label>
       <select id="first-target" required value={exit?.id ?? ""} onChange={(e) => setExitId(e.target.value)}
         className="h-9 min-w-0 max-w-full rounded-lg border border-input bg-background px-2">
         <option value="">{nodes.length ? "请选择 " + protocol + " 落地" : protocol ? "暂无同协议 TCP 落地" : "请先编辑线路，补录线路类型"}</option>
         {nodes.map((x) => <option key={x.id} value={x.id}>{x.name} · {endpoint(x.host, x.port)} · {x.compatGroup}</option>)}
       </select>
+      {pending && <p className="text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
       {error && <p role="alert" className="text-destructive">{error}</p>}
-      <Button type="submit" disabled={busy || !exit || !!storageError}>保存并启用</Button>
+      <Button type="submit" disabled={busy || !exit || portTaken || !!storageError}>保存并启用</Button>
     </form>
   )
 }

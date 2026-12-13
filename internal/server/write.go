@@ -61,6 +61,9 @@ func (t tx) restore(raw []byte, preview bool) M {
 	if unclassified {
 		warnings = append(warnings, "旧备份含未分类线路或落地，已有转发保持原样，新增或切换前请补齐线路类型")
 	}
+	if t.scan("select 1 from exits where local_line_uid is not null", nil, new(int)) {
+		warnings = append(warnings, "本机落地的授权不随备份恢复，相关转发将停用；请重新绑定并核对本机服务后再启用")
+	}
 	for _, r := range b.Rules {
 		t.rule(r, nil, restoreRule)
 	}
@@ -134,6 +137,9 @@ func (t tx) mutate(method, path string, b []byte) M {
 		if kind == "lines" {
 			var uid string
 			t.scan("select uid from lines where id=?", []any{id}, &uid)
+			if t.scan("select 1 from exits where local_line_uid=?", []any{uid}, new(int)) {
+				fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机落地")
+			}
 			t.supersede(uid)
 		}
 		if t.exec("delete from "+kind+" where id=?", id) == 0 {
@@ -190,7 +196,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 				x.IPType = requiredProxyType(x.IPType)
 			}
 			catalog = old.Host != x.Host || old.Port != x.Port || old.Protocol != x.Protocol
-			t.exec(`update exits set name=?,region=?,provider=?,host=?,port=?,protocol=?,ip_type=?,expires=?,remark=?,compat_group=?,endpoint_rev=endpoint_rev+?,signature=case when ? then '' else signature end where id=?`, x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group, catalog, catalog, id)
+			t.exec(`update exits set name=?,region=?,provider=?,host=?,port=?,protocol=?,ip_type=?,expires=?,remark=?,compat_group=?,endpoint_rev=endpoint_rev+?,signature=case when ? then '' else signature end,local_line_uid=case when ? then null else local_line_uid end where id=?`, x.Name, x.Region, x.Provider, x.Host, x.Port, x.Protocol, x.IPType, x.Expires, x.Remark, x.Group, catalog, catalog, catalog, id)
 			if proxyType(old.IPType) != proxyType(x.IPType) || catalog {
 				t.checkActivePairs("", id, catalog)
 			}

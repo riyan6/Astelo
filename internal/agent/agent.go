@@ -29,17 +29,18 @@ import (
 const syncInterval = 5 * time.Second
 
 type Config struct {
-	ServerURL    string   `json:"serverUrl"`
-	Line         string   `json:"lineUid"`
-	Binding      string   `json:"bindingId"`
-	TokenFile    string   `json:"tokenFile"`
-	StateDir     string   `json:"stateDir"`
-	Listen       string   `json:"listenIp"`
-	Ports        [][2]int `json:"allowedPorts"`
-	PublicKey    string   `json:"publicKey"`
-	Deny         []string `json:"denyIPs"`
-	CAFile       string   `json:"caFile"`
-	Max, PerPort int
+	LocalServices []protocol.LocalService `json:"localServices,omitempty"`
+	ServerURL     string                  `json:"serverUrl"`
+	Line          string                  `json:"lineUid"`
+	Binding       string                  `json:"bindingId"`
+	TokenFile     string                  `json:"tokenFile"`
+	StateDir      string                  `json:"stateDir"`
+	Listen        string                  `json:"listenIp"`
+	Ports         [][2]int                `json:"allowedPorts"`
+	PublicKey     string                  `json:"publicKey"`
+	Deny          []string                `json:"denyIPs"`
+	CAFile        string                  `json:"caFile"`
+	Max, PerPort  int
 }
 type state struct {
 	Binding  string
@@ -122,6 +123,9 @@ func New(c Config) (*Agent, error) {
 		transport.TLSClientConfig = &tls.Config{MinVersion: tls.VersionTLS12, RootCAs: ca}
 		a.client.Transport = transport
 	}
+	if err := a.validateLocalConfig(u); err != nil {
+		return nil, err
+	}
 	a.resolve = a.addresses
 	a.engine = forward.New(c.Listen, a.dial, c.Max, c.PerPort)
 	return a, nil
@@ -129,6 +133,13 @@ func New(c Config) (*Agent, error) {
 func (a *Agent) addresses(ctx context.Context, t protocol.Target) ([]netip.Addr, error) {
 	if !t.Approved(a.key) || t.Host == a.control {
 		return nil, denied
+	}
+	if t.LocalLine != "" {
+		if !a.allowedLocal(t) {
+			return nil, denied
+		}
+		// 已由本机指定，不解析面板传来的地址，不允许失败后回落到公网或其他网卡。
+		return []netip.Addr{netip.MustParseAddr("127.0.0.1")}, nil
 	}
 	ips, err := net.DefaultResolver.LookupNetIP(ctx, "ip", t.Host)
 	if err != nil {
@@ -139,10 +150,7 @@ func (a *Agent) addresses(ctx context.Context, t protocol.Target) ([]netip.Addr,
 
 // 有任意禁止地址就拒绝整个解析结果，避免重试时转向受限网络。
 func (a *Agent) validateIPs(ips []netip.Addr) ([]netip.Addr, error) {
-	local, err := net.InterfaceAddrs()
-	if err != nil {
-		return nil, err
-	}
+	// 先拒绝回环、内网和显式禁止地址；后续网卡枚举失败也绝不放行。
 	for i, p := range ips {
 		p = p.Unmap()
 		ips[i] = p
@@ -159,14 +167,20 @@ func (a *Agent) validateIPs(ips []netip.Addr) ([]netip.Addr, error) {
 				return nil, denied
 			}
 		}
+	}
+	if len(ips) == 0 {
+		return nil, denied
+	}
+	local, err := net.InterfaceAddrs()
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range ips {
 		for _, l := range local {
 			if x, ok := l.(*net.IPNet); ok && x.IP.Equal(net.IP(p.AsSlice())) {
 				return nil, denied
 			}
 		}
-	}
-	if len(ips) == 0 {
-		return nil, denied
 	}
 	return ips, nil
 }
@@ -256,6 +270,12 @@ func (a *Agent) validate(raw []byte, v *protocol.Version) ([]protocol.Route, err
 		if r.Host == "" || !r.Approved(a.key) || protocol.Host(r.Host) != r.Host || r.Port < 1 || r.Port > 65535 || r.Host == a.control {
 			return nil, denied
 		}
+		if r.LocalLine != "" {
+			if !a.allowedLocal(r.Target) {
+				return nil, denied
+			}
+			continue
+		}
 		if ip, err := netip.ParseAddr(r.Host); err == nil {
 			if !ip.IsGlobalUnicast() || ip.IsPrivate() {
 				return nil, denied
@@ -328,7 +348,7 @@ func (a *Agent) report(ctx context.Context, progress *protocol.Version) (protoco
 	} else if len(issues) > 0 {
 		status = "degraded"
 	}
-	report := protocol.Report{Binding: a.Binding, Version: protocol.BuildVersion, Seq: a.seq, Runtime: status, Issues: issues, Applied: a.state.Current, Rejected: a.state.Rejected, Applying: progress}
+	report := protocol.Report{LocalServices: a.LocalServices, Binding: a.Binding, Version: protocol.BuildVersion, Seq: a.seq, Runtime: status, Issues: issues, Applied: a.state.Current, Rejected: a.state.Rejected, Applying: progress}
 	if progress != nil {
 		report.Rejected = nil
 	}

@@ -32,11 +32,15 @@ type Target struct {
 	Host      string `json:"host"`
 	Port      int    `json:"targetPort"`
 	Signature string `json:"signature"`
+	LocalLine string `json:"localLineUid,omitempty"`
 }
 
 func (t Target) Message() []byte {
 	t.Signature = ""
 	b, _ := json.Marshal(t)
+	if t.LocalLine != "" {
+		return append([]byte("astral-local-target-v1\n"), b...)
+	}
 	return append([]byte("astral-target-v1\n"), b...)
 }
 func (t Target) Approved(key ed25519.PublicKey) bool {
@@ -62,14 +66,15 @@ type Version struct {
 	Code string `json:"code,omitempty"`
 }
 type Report struct {
-	Binding  string   `json:"bindingId"`
-	Seq      int64    `json:"seq"`
-	Version  string   `json:"version"`
-	Runtime  string   `json:"runtime"`
-	Issues   []int    `json:"issues"`
-	Applied  *Version `json:"applied"`
-	Rejected *Version `json:"rejected"`
-	Applying *Version `json:"applying"`
+	LocalServices []LocalService `json:"localServices,omitempty"`
+	Binding       string         `json:"bindingId"`
+	Seq           int64          `json:"seq"`
+	Version       string         `json:"version"`
+	Runtime       string         `json:"runtime"`
+	Issues        []int          `json:"issues"`
+	Applied       *Version       `json:"applied"`
+	Rejected      *Version       `json:"rejected"`
+	Applying      *Version       `json:"applying"`
 }
 type Reply struct {
 	Time     int64           `json:"serverTime"`

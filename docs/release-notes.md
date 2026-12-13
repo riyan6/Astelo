@@ -1,8 +1,4 @@
-**已部署 beta.7：只需[升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.8/docs/deployment.md#upgrade-server)，刷新页面。无需重新安装或绑定 Agent。**
+**[先升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.9/docs/deployment.md#upgrade-server)**，刷新面板。原有普通远端转发无需重装入口。管理端数据库升级至 v4，勿直接换回旧二进制。
 
-- 仪表盘突出线路、落地和延迟。可从线路或落地开始选择，核对目标后切换。
-- 新建线路和落地时选择 Shadowsocks 或 Vless。新增、改配和重新启用转发时，两端协议须一致且满足 TCP 与兼容组要求。旧规则保留，未标注协议的线路和落地请先补齐协议。
-- 延迟矩阵以入口 Agent 为行、落地为列，可聚焦单个入口。
-- 更换已启用规则的目标主机或端口后，受影响规则的旧连接会断开，客户端需要重连。仅改名或切换到同一端点不会断开。旧客户端显式要求平滑切换时返回 422，避免意外断连。
-- 线路管理支持直接查看规则与切换落地。**更多 → 复制 Agent 部署命令 / 卸载命令**。复制不会执行命令，粘贴到入口机运行才会生效。
-- [原机重装与卸载](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.8/docs/deployment.md#agent-actions)保留原配置、凭据、状态及面板绑定，执行会中断该机转发。仅支持原版 systemd 部署，不用于换机。
+- [同机落地](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.9/docs/deployment.md#local-service)：保存与线路 VPS 同地址的 TCP 落地，从落地管理复制命令，到所属入口核对并确认服务端口。命令同时升级 Agent，不需重新绑定；重启会中断连接。仅此入口可经回环使用已确认的服务。
+- [Alpine + OpenRC 入口](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.9/docs/deployment.md#alpine)：从线路管理复制命令，直接在 root 的 ash 终端粘贴。只在确认后补装缺失的依赖，支持开机启动、原机维护和保留身份的卸载。管理端仍使用 systemd。

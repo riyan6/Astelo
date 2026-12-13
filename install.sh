@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.8
+tag=v0.1.0-beta.9
 repo=https://github.com/riyan6/Astelo
 server=/opt/astelo/astelo-server
 secrets=/root/astelo-secrets
@@ -33,8 +33,10 @@ enroll_request() {
 # Match a known address first; never guess among several interfaces behind NAT.
 prepare_join() {
   local host ips plan="$tmp/plan.json" port state
-  state=$(systemctl show -p LoadState --value astelo-agent.service || true)
-  [[ $state == not-found ]] || die '检测到现有 Agent 服务，不会覆盖'
+  if [[ $init == systemd ]]; then
+    state=$(systemctl show -p LoadState --value astelo-agent.service || true)
+    [[ $state == not-found ]] || die '检测到现有 Agent 服务，不会覆盖'
+  fi
   enroll_request /plan "$plan" || die '无法获取安装计划，请检查管理端 HTTPS 或重新复制命令'
   jq -e --arg origin "$origin" '
     .serverUrl==$origin and (.lineUid|type=="string" and length>0) and
@@ -50,6 +52,8 @@ prepare_join() {
   while IFS= read -r host; do
     if [[ $host == *:* || $host =~ ^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
       ips=$host
+    elif [[ $init == openrc ]]; then
+      ips=$("$bin" resolve-host "$host" | sort -u) || die "无法解析 $host，未绑定，请核对面板地址"
     else
       ips=$(getent ahosts "$host" | awk '{print $1}' | sort -u) || die "无法解析 $host，未绑定，请核对面板地址"
     fi
@@ -81,7 +85,14 @@ prepare_join() {
 origin=
 role=${1:-}
 if [[ $role == -h || $role == --help ]]; then usage; exit; fi
-[[ $EUID == 0 && $(uname -s) == Linux && -d /run/systemd/system ]] || die '需要 Linux、systemd 和 root 权限'
+[[ $EUID == 0 && $(uname -s) == Linux ]] || die '需要 Linux 和 root 权限'
+init=systemd
+if [[ -f /etc/alpine-release ]]; then
+  [[ -s /run/openrc/softlevel && ! -d /run/systemd/system ]] && command -v rc-service >/dev/null && command -v rc-update >/dev/null || die '需要运行中的 Alpine OpenRC'
+  init=openrc
+elif [[ ! -d /run/systemd/system ]]; then
+  die '需要 systemd 或 Alpine OpenRC'
+fi
 if [[ -z $role ]]; then
   read -rp '安装角色 [1 管理端 / 2 Agent] > ' role
 else
@@ -98,6 +109,7 @@ case $role in
     role=agent; account=astelo-agent
     shift 2 ;;
   issue)
+    [[ $init == systemd ]] || die '管理端仅支持 systemd'
     [[ $# == 1 && $1 =~ ^[A-Za-z0-9_-]{1,64}$ ]] || die '用法: bash install.sh issue LINE-01'
     [[ -x $server ]] || die '请在已安装管理端的主机执行'
     install -d -m 700 "$secrets"
@@ -113,6 +125,7 @@ case $role in
   *) usage; exit 2 ;;
 esac
 
+[[ $role == agent || $init == systemd ]] || die '管理端仅支持 systemd'
 auto=no
 caddy=
 domain= email= bundle= listen= ports= deny=
@@ -148,6 +161,11 @@ service=astelo-$role
 for path in "/opt/astelo/$service" "/etc/$account" "/var/lib/$account" "/etc/systemd/system/$service.service"; do
   [[ ! -e $path && ! -L $path ]] || die "$path 已存在，首次安装不会覆盖已有服务"
 done
+if [[ $role == agent ]]; then
+  for path in /etc/init.d/astelo-agent /etc/conf.d/astelo-agent /etc/systemd/system/astelo-agent.service.d/low-port.conf /opt/astelo/.agent-uninstalled; do
+    [[ ! -e $path && ! -L $path ]] || die "$path 已存在，请先核对原机"
+  done
+fi
 if [[ $role == server ]]; then
   version=$(systemctl --version | awk 'NR==1 {print $2}')
   [[ $version =~ ^[0-9]+$ && $version -ge 247 ]] || die '管理端需要 systemd 247 或更高版本'
@@ -175,10 +193,17 @@ elif [[ -z $origin ]]; then
 fi
 
 missing=()
-for cmd in curl jq tar gzip sha256sum runuser useradd ip ss flock getent; do
+needed=(curl jq tar gzip sha256sum ip ss flock)
+if [[ $init == openrc ]]; then
+  needed+=(setpriv su-exec install)
+else
+  needed+=(runuser useradd getent)
+fi
+for cmd in "${needed[@]}"; do
   command -v "$cmd" >/dev/null || missing+=("$cmd")
 done
 if ((${#missing[@]})); then
+  [[ $init == systemd ]] || die "请先安装 Alpine 依赖：${missing[*]}"
   command -v apt-get >/dev/null || die "请先安装缺少的命令: ${missing[*]}"
   apt-get update
   DEBIAN_FRONTEND=noninteractive apt-get install -y ca-certificates curl jq tar gzip coreutils util-linux iproute2 passwd
@@ -193,6 +218,20 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+name="astelo-$tag-linux-$arch"
+url="$repo/releases/download/$tag"
+echo "正在下载 Astelo $tag (linux/$arch) …"
+for file in SHA256SUMS "$name.tar.gz"; do
+  curl -q --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 -fsSL "$url/$file" -o "$tmp/$file"
+done
+(
+  cd "$tmp"
+  awk -v f="$name.tar.gz" '$2==f {print}' SHA256SUMS | sha256sum -c -
+  tar xzf "$name.tar.gz"
+)
+dir="$tmp/$name"
+bin="$dir/$service"
+[[ $("$bin" --version) == "$tag" ]] || die '发布版本不匹配'
 if [[ $role == server ]]; then
   sockets=$(ss -H -ltn 'sport = :8080')
   [[ -z $sockets ]] || die '本机 8080 已占用，请使用手动安装并调整 listen'
@@ -228,29 +267,19 @@ else
       sockets=$(ss -H -ltn "sport = :$first")
       [[ -z $sockets ]] || die "本机 TCP $first 已有监听，未改动原服务，请核对地址和端口"
     fi
-    echo "仅为 astelo-agent.service 开启 CAP_NET_BIND_SERVICE；本地白名单限 TCP $ports"
+    echo "低端口需要本机服务单独支持；本地白名单限 TCP $ports"
   fi
 fi
 
-name="astelo-$tag-linux-$arch"
-url="$repo/releases/download/$tag"
-echo "正在下载 Astelo $tag (linux/$arch) …"
-for file in SHA256SUMS "$name.tar.gz"; do
-  curl -q --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 15 --max-time 180 -fsSL "$url/$file" -o "$tmp/$file"
-done
-(
-  cd "$tmp"
-  awk -v f="$name.tar.gz" '$2==f {print}' SHA256SUMS | sha256sum -c -
-  tar xzf "$name.tar.gz"
-)
-dir="$tmp/$name"
-bin="$dir/$service"
-[[ $("$bin" --version) == "$tag" ]] || die '发布版本不匹配'
 if [[ $role == server ]]; then
   "$bin" keygen "$tmp/approval.key" > "$tmp/public.key"
   jq --arg origin "https://$domain" --arg key "$(cat "$tmp/public.key")" \
     '.publicOrigin=$origin | .publicKey=$key' "$dir/deploy/examples/server.json" > "$tmp/config.json"
 else
+  if [[ $init == openrc ]]; then
+    source "$dir/deploy/openrc/agent.sh"
+    openrc_preflight "$dir" "$first"
+  fi
   if [[ -n $origin ]]; then
     bundle=$tmp/enrolled.json
     echo '下载和预检通过，正在兑换一次性凭证…'
@@ -272,6 +301,12 @@ else
 fi
 "$bin" --config "$tmp/config.json" check-config
 echo "准备安装 $service，保留已有服务和防火墙设置"
+if [[ $init == openrc ]]; then
+  jq '.tokenFile="/etc/astelo-agent/agent.token"' "$tmp/config.json" > "$tmp/final.json"
+  openrc_install "$dir" "$first" "$tmp/final.json" "$tmp/agent.token"
+  recover=no
+  exit 0
+fi
 bash "$dir/deploy/install.sh" "$role"
 if [[ $role == server ]]; then
   install -d -m 700 "$secrets"

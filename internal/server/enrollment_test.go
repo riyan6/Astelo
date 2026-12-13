@@ -99,6 +99,9 @@ func TestEnrollment(t *testing.T) {
 	call(path, "{}", csrf, "", match, s.Origin, 409)
 	call(path, `{"action":"rebind"}`, csrf, "", match, s.Origin, 422)
 	call(path, `{"action":"uninstall","listenPort":22}`, csrf, "", match, s.Origin, 422)
+	call(path, `{"action":"authorize-local","host":"vps.example","port":18443}`, csrf, "", match, s.Origin, 422)
+	call(path, `{"action":"authorize-local","host":"vps.example';echo BAD","port":18443}`, csrf, "", match, s.Origin, 422)
+	call(path, `{"action":"redeploy","host":"vps.example","port":18443}`, csrf, "", match, s.Origin, 422)
 	fingerprint := protocol.Hash([]byte(fmt.Sprintln(data["lineUid"]) + fmt.Sprintln(data["bindingId"])))
 	for _, action := range []string{"redeploy", "uninstall", "redeploy"} {
 		body := fmt.Sprintf(`{"action":"%s"}`, action)
@@ -176,4 +179,36 @@ func TestEnrollmentScope(t *testing.T) {
 		t.Fatal(err)
 	}
 	verify(t, s, "INVALID_ENROLLMENT", func(x tx) { x.redeem(auth, []byte("{}"), true) })
+}
+
+func TestLocalMaintenanceCommand(t *testing.T) {
+	releaseFixture(t)
+	s := database(t)
+	verify(t, s, "", func(x tx) {
+		x.mutate("POST", "lines", []byte(`{"id":"L","host":"entry.example","type":"VLESS","region":"日本","name":"line"}`))
+		x.mutate("POST", "exits", []byte(`{"id":"X","host":"entry.example","ipType":"VLESS","protocol":"TCP","port":18443,"compatGroup":"jp","region":"日本","name":"service"}`))
+	})
+	verify(t, s, "LISTENER_CONFLICT", func(x tx) {
+		x.enrollment("L", fmt.Sprintf(`"%d"`, x.revision()), []byte(`{"listenPort":18443}`))
+	})
+	binding, err := s.Binding("issue", "L")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		host string
+		port int
+		want string
+	}{
+		{"entry.example", 18443, ""}, {"entry.example", 18444, "VALIDATION_FAILED"}, {"entry.example", 22, "VALIDATION_FAILED"}, {"external.example", 18443, "VALIDATION_FAILED"},
+	} {
+		verify(t, s, c.want, func(x tx) {
+			m := x.enrollment("L", fmt.Sprintf(`"%d"`, x.revision()), encode(M{"action": "authorize-local", "host": c.host, "port": c.port}))
+			cmd := m["command"].(string)
+			fp := protocol.Hash([]byte(fmt.Sprintln(binding["lineUid"]) + fmt.Sprintln(binding["bindingId"])))
+			if len(m) != 1 || !strings.HasSuffix(cmd, `bash "$tmp" authorize-local `+fp+" 'entry.example' 18443)") || strings.Contains(cmd, binding["token"].(string)) {
+				t.Fatal("wrong local service scope")
+			}
+		})
+	}
 }

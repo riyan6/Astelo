@@ -1,0 +1,19 @@
+#!/sbin/openrc-run
+description="Astelo entry Agent"
+supervisor="supervise-daemon"
+command="/opt/astelo/astelo-agent-launch"
+pidfile="/run/astelo-agent/supervisor.pid"
+retry="TERM/40/KILL/5"
+respawn_delay=5
+respawn_max=5
+respawn_period=60
+umask=0077
+
+depend() {
+    after localmount net
+}
+
+start_pre() {
+    checkpath --directory --mode 0700 --owner root:root /run/astelo-agent || return 1
+    su-exec astelo-agent:astelo-agent /opt/astelo/astelo-agent --config /etc/astelo-agent/config.json check-config
+}

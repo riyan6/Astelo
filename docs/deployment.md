@@ -1,20 +1,33 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.8` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.9` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
 ## 一键安装入口
 
-已有 beta.7 入口无需升级。若希望面板提供原机重装与卸载命令，请按[管理端升级说明](#upgrade-server)升到本版。使用官方发行版和可信 HTTPS，反代应完整转发 `/agent/` 路径及 Authorization 头，不记录请求头和响应正文。
+仅使用普通远端转发的 beta.7 / beta.8 入口无需升级。若希望面板提供原机重装与卸载命令，请按[管理端升级说明](#upgrade-server)升到本版。使用官方发行版和可信 HTTPS，反代应完整转发 `/agent/` 路径及 Authorization 头，不记录请求头和响应正文。
 
 1. 面板保存线路，核对 **Agent 所在 VPS 地址**。在未绑定线路上点 **更多 → 复制 Agent 部署命令**。固定映射沿用本地监听端口，直连线路取已有规则端口；直连且还没有规则时，在面板填一个监听端口。
-2. 在对应入口机 root Bash 粘贴执行，需 Linux systemd、curl、sha256sum，能访问 GitHub Releases 和管理域名。**不必先运行 install.sh、issue 或传文件。** 命令含 10 分钟有效的单次票据，可能进入终端历史；勿发给别人。重新生成会使本线路旧票失效。
+2. 在对应入口机 root 终端粘贴执行（systemd 需 Bash、curl、sha256sum；[Alpine + OpenRC](#alpine) 可用 ash），能访问 GitHub Releases 和管理域名。**不必先运行 install.sh、issue 或传文件。** 命令含 10 分钟有效的单次票据，可能进入终端历史；勿发给别人。重新生成会使本线路旧票失效。
 3. 等待网页显示入口在线、已确认版本，再检查实际转发。无规则时不会凭空开启监听。新增不在本机许可列表的端口仍需在入口机修改 allowedPorts。
 
-安装器按当前版本核对安装脚本和架构包，预检允许端口、网卡和管理端及所有入口的地址，确认后才兑换长期凭证。高端口使用普通服务用户；低端口仅在明确的单端口列表内允许，并对 Agent 服务配置 CAP_NET_BIND_SERVICE。不会更改 SSH、防火墙或其他服务。优先匹配 VPS 地址，无法匹配且仅有一个私网 IPv4 时按 NAT 处理；多网卡有歧义、DNS 解析失败或端口占用时停止，请核对线路。若管理域名在 CDN 后，请在本地 denyIPs 补充真实源站 IP；自动解析的地址是安装时快照，网络变化后要更新。
+安装器按当前版本核对安装脚本和架构包，预检允许端口、网卡和管理端及所有入口的地址，确认后才兑换长期凭证。高端口使用普通服务用户；systemd 入口低端口仅在明确的单端口列表内允许，并对 Agent 服务配置 CAP_NET_BIND_SERVICE。不会更改 SSH、防火墙或其他服务。优先匹配 VPS 地址，无法匹配且仅有一个私网 IPv4 时按 NAT 处理；多网卡有歧义、DNS 解析失败或端口占用时停止，请核对线路。若管理域名在 CDN 后，请在本地 denyIPs 补充真实源站 IP；自动解析的地址是安装时快照，网络变化后要更新。
 
 兑换前的预检失败可解决后在有效期内重试；提示兑换未确认时先看面板绑定状态。已有绑定不要重复签发，保留原 token 和状态；若提示有恢复文件，保管好该 root 私有目录，排障后安全移除。检查 `systemctl status astelo-agent` 和 `journalctl -u astelo-agent -n 50`。确实丢失凭证时，先隔离并确认旧入口已下线，再按第 7 节换绑。
+
+<a id="alpine"></a>
+### Alpine 入口
+
+Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理器的精简容器。管理机仍需 systemd 247+。在 root 的 ash 终端粘贴面板命令：如有缺失，会显示将通过 apk 安装的依赖，输入 y 才继续。依赖范围仅为 bash、ca-certificates、curl、jq、tar、gzip、coreutils、iproute2-minimal、iproute2-ss、flock、setpriv、su-exec。不会替换系统 init；已装的包不会随 Agent 卸载。低端口需逐个指定，非 root Agent 仅获得 CAP_NET_BIND_SERVICE；系统不支持安全降权时会在绑定前拒绝安装。先用空闲高端口验证。安装后用 `rc-service astelo-agent status` 查看状态，`rc-update show default` 检查自启，最近一次启动的日志位于 `/run/astelo-agent/current.log`；原机重装和卸载仍从线路的“更多”复制命令。下方 systemctl 手动操作不适用于 OpenRC。
+
+<a id="local-service"></a>
+### 入口与落地在同一台 VPS
+
+1. 先升级管理端。入口机应与管理机分开；先绑定这台入口并确认在线。本机代理服务必须能通过 `127.0.0.1:服务端口` 访问。不要使用 SSH、管理端口或 Agent 允许监听的任何端口；22 和 8080 禁用。
+2. 新建 TCP 落地，地址填写**线路 VPS 地址**，不是 IEPL 入口地址或回环地址。填写代理服务的真实端口，协议与线路一致。不要直接把已被规则引用的远端落地改为本机落地。
+3. 在落地管理复制本机授权命令，到该入口的 root 终端粘贴，核实服务后输入端口确认。命令会校验原机身份、升级并重启 Agent，现有连接会断开；无需重绑。仅添加这一项本机授权，不扩展监听范围，其他入口不能使用。等 Agent 回报就绪再创建或切换规则。
+4. 每个端口独立确认，最多 16 项。授权保存在 `/etc/astelo-agent/config.json` 的 `localServices`，删除面板落地、原机重装或保留身份的卸载不会清除此授权。服务或端口转作其他用途前，请先切走规则，再在维护窗口备份配置并删除对应项，校验配置后重启 Agent。
 
 ## 快速安装管理机和备用手动部署
 
@@ -23,7 +36,7 @@
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.9/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -71,7 +84,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.8
+  tag=v0.1.0-beta.9
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -91,7 +104,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.8-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.9-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -237,11 +250,11 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 <a id="agent-actions"></a>
 ### 已绑定线路：在原机维护 Agent
 
-进入**线路管理 → 更多**。复制只生成命令，不会在 VPS 上执行，也不会撤销绑定。维护命令不包含令牌，执行前会校验脚本摘要和本机绑定指纹。请在原入口机上用 root Bash 执行；操作会中断该机转发，建议选维护窗口。
+进入**线路管理 → 更多**。复制只生成命令，不会在 VPS 上执行，也不会撤销绑定。维护命令不包含令牌，执行前会校验脚本摘要和本机绑定指纹。请在原入口机上用 root 终端执行（Alpine 可用 ash）；操作会中断该机转发，建议选维护窗口。
 
 - **复制 Agent 部署命令**：重装面板对应版本，可修复已停止的原版服务，也可恢复下述卸载操作。保留原配置、监听权限、凭据和同步状态；验证本次管理端同步和本地监听，失败尝试回退。不支持降级或迁移身份。
 - **复制 Agent 卸载命令**：停止并移除 Agent 服务、原版低端口授权和运行程序。不删除配置目录、令牌、状态、用户或历史备份。面板保留绑定，心跳过期后显示离线。保留 `/opt/astelo/.agent-uninstalled` 以便在原机重装。
-- 仅支持默认 systemd 布局。缺少原机身份、状态文件或存在自定义服务覆盖时停止，不自动签发新令牌。转让、回收主机或凭据泄露时，保留身份的卸载不能替代撤销凭据和安全擦除。
+- 仅支持本项目默认 systemd 或 Alpine OpenRC 布局，不跨服务管理器。缺少原机身份、状态文件或存在自定义服务覆盖时停止，不自动签发新令牌。转让、回收主机或凭据泄露时，保留身份的卸载不能替代撤销凭据和安全擦除。
 
 <a id="upgrade-agent"></a>
 ### 已有入口：仅更换 Agent
@@ -255,7 +268,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.9
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -268,7 +281,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 正常空闲时收到管理端响应后等 5 秒并加 0–199 毫秒抖动。首次上线、应用结果仍可立即同步，异常有退避。正常在线时每分钟发起一轮延迟采样；管理端关闭探测、时钟偏差、网络中断或长任务都可能导致缺测。
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 至 beta.7 升至 beta.8
+### 已有管理机：从 beta.1 至 beta.8 升至 beta.9
 
 适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
@@ -281,7 +294,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.8
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.9
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
@@ -289,7 +302,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 )
 ```
 
-脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线检查 SQLite 并在需要时迁移到版本 3，保留既有线路、映射和规则；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。旧版不能直接打开版本 3 的数据库。
+脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线检查 SQLite 并在需要时迁移到版本 4，保留既有线路、映射和规则；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。旧版不能直接打开版本 4 的数据库。
 
 升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。原入口不会因管理端升级而更新同步间隔。需要低端口时见第 4 节。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
 

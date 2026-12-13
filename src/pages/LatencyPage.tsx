@@ -158,7 +158,8 @@ export default function LatencyPage() {
   const [refreshing, setRefreshing] = useState(false)
   const [selected, setSelected] = useState<{ lineId: string; exitId: string } | null>(null)
   const currentLine = lines.find((l) => l.id === selected?.lineId)
-  const currentExit = exits.find((x) => x.id === selected?.exitId && x.protocol === "TCP")
+  const currentExit = exits.find((x) => x.id === selected?.exitId && x.protocol === "TCP" &&
+    (!x.localLineId || (x.localLineId === currentLine?.id && x.localReady)))
   const source = lines.find((l) => l.id === lineFilter)
   const visibleLines = source ? [source] : lines
   // 转置矩阵时保留相同地区的落地相邻，查询仍按入口、落地、端点版本匹配。
@@ -187,7 +188,7 @@ export default function LatencyPage() {
             <Button
               size="sm"
               variant="outline"
-              disabled={refreshing || !lines.length || !exits.some((x) => x.protocol === "TCP")}
+              disabled={refreshing || !lines.length || !exits.some((x) => x.protocol === "TCP" && (!x.localLineId || x.localReady))}
               onClick={async () => {
                 setRefreshing(true)
                 try {
@@ -256,6 +257,10 @@ export default function LatencyPage() {
                           <td key={exit.id} className="p-1 text-center text-xs tabular-nums">
                             {exit.protocol === "UDP" ? (
                               <span className="text-muted-foreground" title="不测量 UDP 端口">UDP · —</span>
+                            ) : exit.localLineId && exit.localLineId !== line.id ? (
+                              <span className="text-muted-foreground" title="仅所属入口测量本机落地">—</span>
+                            ) : exit.localLineId && !exit.localReady ? (
+                              <span className="text-muted-foreground">待本机授权</span>
                             ) : (
                               <button
                                 aria-label={line.name + " 到 " + exit.name + " " + label}

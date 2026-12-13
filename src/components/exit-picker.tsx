@@ -5,6 +5,7 @@ import {
   eligible,
   endpoint,
   ingress,
+  pendingLocal,
   proxyProtocolLabel,
   useNetwork,
   type ForwardRule,
@@ -34,6 +35,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
   const [search, setSearch] = useState("")
   const [sorted, setSorted] = useState(false)
   const time = useSampleTime()
+  const pending = open && exits.some((x) => pendingLocal(line, x, rule.compatGroup))
   const matches = open
     ? exits
         .filter((x) => eligible(rule, x, line))
@@ -115,7 +117,8 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           </div>
         </div>
         <div className="min-h-0 overflow-y-auto p-2">
-          {!matches.length && (
+          {pending && <p className="p-2 text-xs text-muted-foreground">本机落地待授权，请在「落地管理」复制授权命令。</p>}
+          {!matches.length && (!pending || search.trim()) && (
             <p className="text-center p-6 text-muted-foreground">
               {!protocol
                 ? "请在线路管理中补齐此入口的线路类型"

@@ -67,6 +67,8 @@ export type ExitNode = Asset & {
   ipType: string
   compatGroup: string
   endpointRev?: number
+  readonly localLineId?: string
+  readonly localReady?: boolean
 }
 export type ForwardRule = {
   id: string
@@ -234,9 +236,30 @@ async function reload() {
       update({ storageError: String(e) + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
   }
 }
-export function eligible(r: ForwardRule, x: ExitNode, line: Line | undefined) {
-  return line?.id === r.lineId && x.protocol === "TCP" && r.compatGroup === x.compatGroup && sameProtocol(line, x)
+// 本机服务的归属和授权取自最新心跳，不能仅凭面板中填写的 host 判定。
+export function selectable(line: Line | undefined, exit: ExitNode) {
+  return exit.protocol === "TCP" && sameProtocol(line, exit) &&
+    (!exit.localLineId || (line?.id === exit.localLineId && exit.localReady === true))
 }
+
+export function pendingLocal(line: Line | undefined, exit: ExitNode, group?: string) {
+  return !!line && exit.localLineId === line.id && !exit.localReady && exit.protocol === "TCP" &&
+    (!group || exit.compatGroup === group) && sameProtocol(line, exit)
+}
+
+export function localPortConflict(exits: ExitNode[], lineId: string, port: number) {
+  return !!lineId && exits.some((x) => x.localLineId === lineId && x.port === port)
+}
+
+export function eligible(r: ForwardRule, x: ExitNode, line: Line | undefined) {
+  return line?.id === r.lineId && r.compatGroup === x.compatGroup && selectable(line, x)
+}
+
+function exitPayload(x: ExitNode) {
+  const { id, name, host, port, protocol, ipType, compatGroup, region, provider, remark, expires } = x
+  return { id, name, host, port, protocol, ipType, compatGroup, region, provider, remark, expires }
+}
+
 export function stateText(s?: LineState, line?: Line) {
   if (s?.retirementPending) return "待确认下线"
   if (line?.agent !== "在线") return "Agent " + (line?.agent ?? "未知")
@@ -319,10 +342,10 @@ export function useNetwork() {
       write(
         editing ? "exits/" + x.id : "exits",
         editing ? "PUT" : "POST",
-        { ...x, endpointRev: undefined },
+        exitPayload(x),
         rev,
       ),
-    importExits: (items: ExitNode[], rev: number) => write("exits/import", "POST", { items }, rev),
+    importExits: (items: ExitNode[], rev: number) => write("exits/import", "POST", { items: items.map(exitPayload) }, rev),
     deleteExit: (id: string) => write("exits/" + id, "DELETE", undefined, n.revision),
     deleteLine: (id: string) => write("lines/" + id, "DELETE", undefined, n.revision),
     deleteRule: (id: string) => write("rules/" + id, "DELETE", undefined, n.revision),
@@ -331,7 +354,9 @@ export function useNetwork() {
     enable: (r: ForwardRule) =>
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
     switchExit: (rule: ForwardRule, x: ExitNode, rev: number) => {
-      if (!eligible(rule, x, n.lines.find((line) => line.id === rule.lineId)))
+      const line = n.lines.find((l) => l.id === rule.lineId)
+      if (pendingLocal(line, x, rule.compatGroup)) throw Error("待本机授权，请在落地管理复制授权命令")
+      if (!eligible(rule, x, line))
         throw Error("请选择线路类型相同、兼容分组一致的 TCP 落地")
       return write(
         "rules/" + rule.id + "/switch",

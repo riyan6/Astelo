@@ -600,7 +600,9 @@ export function DashboardPage() {
                           >
                             <NodeFlag region={region} className="size-4 shrink-0" />
                             <span className="truncate">{name}</span>
-                            <small className="truncate">{provider}</small>
+                            <small className="truncate">
+                              {exits[id].localLineId ? (exits[id].localReady ? "本机" : "待本机授权") : provider}
+                            </small>
                           </button>
                         )}
                       </Fragment>

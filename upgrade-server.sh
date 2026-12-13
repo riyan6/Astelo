@@ -2,7 +2,7 @@
 # Default systemd Server only. Run manually as root during a maintenance window.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.8
+tag=v0.1.0-beta.9
 base=/opt/astelo
 config=/etc/astelo/server.json
 db=/var/lib/astelo/server.db
@@ -31,7 +31,7 @@ jq -e '.listen=="127.0.0.1:8080" and .database=="/var/lib/astelo/server.db" and 
 old=$(./"$service" --version)
 case $old in
   "$tag") echo "已是 $tag"; exit 0 ;;
-  v0.1.0-beta.1|v0.1.0-beta.2|v0.1.0-beta.3|v0.1.0-beta.4|v0.1.0-beta.5|v0.1.0-beta.6|v0.1.0-beta.7) ;;
+  v0.1.0-beta.1|v0.1.0-beta.2|v0.1.0-beta.3|v0.1.0-beta.4|v0.1.0-beta.5|v0.1.0-beta.6|v0.1.0-beta.7|v0.1.0-beta.8) ;;
   *) die "不支持从 $old 升级，请查阅对应版本说明" ;;
 esac
 key=/root/astelo-secrets/approval.key
@@ -43,7 +43,7 @@ stock_unit() {
   [[ -f $1 && ! -L $1 && $(sha256sum "$1" | awk '{print $1}') == "$2" &&
      -z $(systemctl show -p DropInPaths --value "${1##*/}") ]] || die "非默认单元：$1"
 }
-if [[ $old == v0.1.0-beta.4 || $old == v0.1.0-beta.5 || $old == v0.1.0-beta.6 || $old == v0.1.0-beta.7 ]]; then
+if [[ $old == v0.1.0-beta.4 || $old == v0.1.0-beta.5 || $old == v0.1.0-beta.6 || $old == v0.1.0-beta.7 || $old == v0.1.0-beta.8 ]]; then
   stock_unit "$unit" 60b0df8fb925ceccb6e0e1d1907ead17143b8ab4c20f1c38f720ac0577d14ca8
 else
   stock_unit "$unit" 3f75da428824cdd104cc607784f40c4cdfaa494c19a58381fc6432fd8b0f49f1

@@ -93,7 +93,12 @@ func Open(file string) (*Server, error) {
 		case 2:
 			t.exec(migrations.Enrollment)
 			fallthrough
+		case 3:
+			t.exec(migrations.LocalServices)
+			fallthrough
 		case migrations.Version:
+			t.exec("select local_line_uid from exits limit 0")
+			t.exec("select local_services from agents limit 0")
 			t.exec("select entry_host,entry_port,listen_port from lines limit 0")
 			t.exec("select line_uid,code_hash,plan_hash from enrollments limit 0")
 		default:

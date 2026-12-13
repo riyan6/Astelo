@@ -9,11 +9,19 @@ import (
 	"strings"
 )
 
-func (t tx) targets() []protocol.Target {
+func (t tx) targets() []protocol.Target { return t.targetsFor("") }
+func (t tx) targetsFor(uid string) []protocol.Target {
+	var services []protocol.LocalService
+	if uid != "" {
+		services = t.grants(uid)
+	}
 	out := []protocol.Target{}
-	t.each("select uid,id,endpoint_rev,host,port,signature from exits where protocol='TCP' order by id", nil, func(r *sql.Rows) {
+	t.each("select uid,id,endpoint_rev,host,port,signature,coalesce(local_line_uid,'') from exits where protocol='TCP' order by id", nil, func(r *sql.Rows) {
 		var a protocol.Target
-		check(r.Scan(&a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature))
+		check(r.Scan(&a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
+		if !serviceAllowed(uid, services, a) {
+			return
+		}
 		out = append(out, a)
 	})
 	return out
@@ -21,6 +29,9 @@ func (t tx) targets() []protocol.Target {
 
 // CLI 和一次性安装命令使用同一个绑定事务，不允许覆盖现有绑定。
 func (t tx) issueBinding(line, uid string, rev int64) M {
+	if t.scan("select 1 from rules r join exits x on x.id=r.exit_id where r.enabled and x.local_line_uid=?", []any{uid}, new(int)) {
+		fail(409, "LOCAL_SERVICE_IN_USE", "换绑前请先停用原线路上的本机转发，确认新入口的服务授权后再启用")
+	}
 	token := random(32)
 	id := random(18)
 	t.exec("insert into agents(line_uid,binding_id,token_hash,issued_at) values(?,?,?,?)", uid, id, protocol.Hash([]byte(token)), now())
@@ -79,6 +90,7 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 	if a.Seq <= last {
 		fail(409, "STALE_REPORT", "上报序号过期")
 	}
+	require(protocol.ValidServices(a.LocalServices), "本机服务授权无效")
 	require(a.Binding == binding && slices.Contains([]string{"unknown", "ready", "degraded"}, a.Runtime) && len(a.Version) <= 64 && len(a.Issues) <= 256, "无效上报")
 	if a.Runtime == "ready" {
 		require(a.Applied != nil && len(a.Issues) == 0, "缺少确认版本")
@@ -131,10 +143,18 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 			t.exec("update agents set failed_rev=?,error_code=? where line_uid=?", v.Rev, v.Code, uid)
 		}
 	}
-	t.exec("update agents set last_seq=?,last_seen=?,applied_rev=?,runtime=?,version=?,issues=? where line_uid=?", a.Seq, now(), applied, a.Runtime, a.Version, string(encode(a.Issues)), uid)
+	t.exec("update agents set last_seq=?,last_seen=?,applied_rev=?,runtime=?,version=?,issues=?,local_services=? where line_uid=?", a.Seq, now(), applied, a.Runtime, a.Version, string(encode(a.Issues)), string(encode(a.LocalServices)), uid)
 	reply := protocol.Reply{Time: now(), Line: uid, Binding: binding, Desired: desired, Measure: measure}
 	if failed == nil && (a.Runtime != "ready" || applied == nil || *applied != desired) {
 		reply.Snapshot, reply.Hash = t.snapshot(uid, desired)
+		// 旧版入口严格解码，不能下发它不认识或未授权的本机服务字段。
+		for _, r := range routesOf(reply.Snapshot) {
+			if !serviceAllowed(uid, a.LocalServices, r.Target) {
+				reply.Snapshot = nil
+				reply.Hash = ""
+				break
+			}
+		}
 	}
 	if measure {
 		t.scan("select catalog_rev from config_meta", nil, &reply.Catalog)
@@ -161,7 +181,7 @@ func (t tx) agent(auth, path, method string, b []byte, measure bool) any {
 	case "GET /agent/v1/targets":
 		var rev int64
 		t.scan("select catalog_rev from config_meta", nil, &rev)
-		return protocol.Catalog{Rev: rev, Targets: t.targets()}
+		return protocol.Catalog{Rev: rev, Targets: t.targetsFor(uid)}
 	case "POST /agent/v1/samples":
 		if measure {
 			return t.samples(uid, id, b)

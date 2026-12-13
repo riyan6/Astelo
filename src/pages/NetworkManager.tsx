@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
 import { LineRules } from "@/components/line-rules"
+import { LocalExit } from "@/components/local-exit"
 import { AgentMenu } from "@/components/install-agent"
 import { NodeFlag } from "@/components/node-flag"
 import { Button } from "@/components/ui/button"
@@ -386,6 +387,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   )}
                   <TableCell className={`max-w-48 truncate font-medium ${line ? "" : "pl-4"}`} title={item.name}>
                     {item.name}
+                    {"port" in item && item.localLineId && (
+                      <LocalExit key={JSON.stringify([item.localLineId, item.host, item.port])} exit={item} />
+                    )}
                   </TableCell>
                   {line && (
                     <TableCell>

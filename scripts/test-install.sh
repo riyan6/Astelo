@@ -81,33 +81,48 @@ def write(path, data, method="POST"):
 def add_target(target):
     write("exits", {"ipType":"VLESS","id":target,"host":target.lower()+".example","region":"日本","name":"test",
                     "port":443,"protocol":"TCP","compatGroup":"test"})
+bootstrap=pathlib.Path("internal/server/alpine-bootstrap.sh").read_text().strip()
 line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7"):
+    if case not in ("4","5","6","7","8"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
                         "enabled":True,"compatGroup":"test"})
         write("lines", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example"})
+elif phase == "legacy":
+    # Construct a fresh v3 fixture; never point an older server at the migrated v4 DB.
+    add_target(new)
+    write("lines", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"127.0.0.1",
+                    "entryHost":"external.example","entryPort":34403,"listenPort":981})
+    write("rules", {"id":"Low","lineId":"L2","exitId":new,"port":981,
+                    "enabled":True,"compatGroup":"test"})
 elif phase == "maintenance":
     import hashlib
     config=json.loads(pathlib.Path("/etc/astelo-agent/config.json").read_text())
     marker=hashlib.sha256((config["lineUid"]+"\n"+config["bindingId"]+"\n").encode()).hexdigest()
     sha=hashlib.sha256(pathlib.Path("release/upgrade-agent.sh").read_bytes()).hexdigest()
     tag=(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()
-    for action in ("redeploy","uninstall"):
+    write("exits", {"ipType":"VLESS","id":"localTest","host":"low.example","region":"日本","name":"local",
+                    "port":19901,"protocol":"TCP","compatGroup":"test"})
+    for action in ("redeploy","uninstall","authorize-local"):
         h = {**headers, "If-Match": '"%s"' % network()["revision"]}
-        conn.request("POST", "/api/v1/lines/L2/enrollment", json.dumps({"action":action}), h)
+        opts={"action":action}
+        extra=""
+        if action == "authorize-local":
+            opts.update(host="low.example",port=19901)
+            extra=" 'low.example' 19901"
+        conn.request("POST", "/api/v1/lines/L2/enrollment", json.dumps(opts), h)
         res = conn.getresponse()
         assert res.status == 200, res.status
         command = json.load(res)["command"]
-        expected = r"""(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/upgrade-agent.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && bash "$tmp" ACTION MARKER)"""
-        assert command == expected.replace("TAG",tag).replace("SHA",sha).replace("ACTION",action).replace("MARKER",marker)
+        expected = r"""(set -eu; umask 077; BOOT tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/upgrade-agent.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && bash "$tmp" ACTION MARKER)"""
+        assert command == expected.replace("BOOT",bootstrap).replace("TAG",tag).replace("SHA",sha).replace("ACTION",action).replace("MARKER",marker+extra)
         pathlib.Path("/root/ci-"+action+".sh").write_text(command+"\n")
 elif phase == "low":
-    write("lines", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"127.0.0.1",
+    write("lines", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"low.example",
                     "entryHost":"external.example","entryPort":34403,"listenPort":981})
     write("rules", {"id":"Low","lineId":"L2","exitId":new,"port":981,
                     "enabled":True,"compatGroup":"test"})
@@ -120,15 +135,15 @@ elif phase == "low":
     command = json.load(res)["command"]
     code = re.search(r"'([A-Za-z0-9_-]{43})'", command).group(1)
     sha = hashlib.sha256(pathlib.Path("release/install.sh").read_bytes()).hexdigest()
-    expected = r"""(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/install.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && printf '%s\n' 'CODE' | bash "$tmp" join --server 'https://127.0.0.1:18443')"""
-    assert command == expected.replace("TAG",(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()).replace("SHA",sha).replace("CODE",code)
+    expected = r"""(set -eu; umask 077; BOOT tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/install.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && printf '%s\n' 'CODE' | bash "$tmp" join --server 'https://127.0.0.1:18443')"""
+    assert command == expected.replace("BOOT",bootstrap).replace("TAG",(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()).replace("SHA",sha).replace("CODE",code)
     pathlib.Path("/root/ci-join.sh").write_text(command+"\n")
 else:
     state = network()
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7"):
+    if case in ("4","5","6","7","8"):
         assert any(r["id"] == "Existing" and r["port"] == 10003 for r in state["rules"])
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -168,14 +183,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 4; do
+for fixture in 1 2 3 3signer 5 6 7 8 4; do
   v=${fixture:0:1}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -247,7 +262,9 @@ exercise low 4
 # Resolve reserved .example names only in this isolated fixture. The real
 # downloader validates TLS and never follows a redirect with its ticket.
 getent() {
-  if [[ $1 == ahosts && ${2:-} == *.example ]]; then
+  if [[ $1 == ahosts && ${2:-} == low.example ]]; then
+    echo "127.0.0.1 STREAM"
+  elif [[ $1 == ahosts && ${2:-} == *.example ]]; then
     echo "192.0.2.19 STREAM"
   else
     command getent "$@"
@@ -302,6 +319,11 @@ test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 if bash upgrade-agent.sh uninstall "$(printf '%064d' 0)"; then exit 1; fi
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256
+# The synthetic fixture has its controller on this host; no local approval may be granted.
+if bash /root/ci-authorize-local.sh > /root/ci-denied.log 2>&1; then exit 1; fi
+grep -q '管理机和入口机须独立部署' /root/ci-denied.log
+test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
+sha256sum -c /root/ci-token.sha256
 bash /root/ci-uninstall.sh
 test ! -e /opt/astelo/astelo-agent
 test ! -e /etc/systemd/system/astelo-agent.service
@@ -324,9 +346,21 @@ systemctl reset-failed astelo-agent astelo-server
 for role in server agent; do
   install -m 0755 "$2/beta6/astelo-$role" "/opt/astelo/astelo-$role"
 done
-sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256
+mkdir /root/ci-schema4
+mv /var/lib/astelo/server.db* /root/ci-schema4/
+mv /var/lib/astelo-agent/state.json /root/ci-schema4/
+runuser -u astelo -- /opt/astelo/astelo-server migrate
+runuser -u astelo -- /opt/astelo/astelo-server admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
 systemctl start astelo-server
 curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
+exercise legacy 6
+bash install.sh issue L2
+bundle=/root/astelo-secrets/L2.binding.json
+jq -er '.token' "$bundle" >/root/ci-legacy-token
+install -o astelo-agent -g astelo-agent -m 0600 /root/ci-legacy-token /etc/astelo-agent/agent.token
+jq --slurpfile b "$bundle" '.lineUid=$b[0].lineUid | .bindingId=$b[0].bindingId' "$cfg" >/root/ci-legacy-config
+install -g astelo-agent -m 0640 /root/ci-legacy-config "$cfg"
+sha256sum /etc/astelo-agent/agent.token "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf > /root/ci-token.sha256
 systemctl start astelo-agent
 check_agent 0000000000000400
 wait_port 981 "$agent_pid"

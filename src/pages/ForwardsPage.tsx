@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { eligible, endpoint, ingress, newId, proxyProtocolLabel, sameProtocol, useNetwork, type ForwardRule } from "@/lib/network"
+import { eligible, endpoint, ingress, localPortConflict, newId, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -46,11 +46,12 @@ export function ForwardsPage() {
   const [error, setError] = React.useState("")
 
   const protocol = proxyProtocolLabel(selectedLine?.type)
-  const tcpExits = exits.filter((x) => x.protocol === "TCP" && sameProtocol(selectedLine, x))
+  const tcpExits = exits.filter((x) => selectable(selectedLine, x))
   const groups = Array.from(new Set(tcpExits.map((x) => x.compatGroup)))
   const preselected = tcpExits.find((x) => x.id === exitId)
   const group = groupChoice || preselected?.compatGroup || (groups.length === 1 ? groups[0] : "")
   const groupExits = tcpExits.filter((x) => x.compatGroup === group)
+  const pending = exits.some((x) => pendingLocal(selectedLine, x, groupChoice))
   const selected = groupExits.find((x) => x.id === exitId)
   // 老规则可以原样保留、改备注，但不把旧目标混回可选列表。
   const original = editing && exits.find((x) => x.id === editing.exitId)
@@ -58,7 +59,9 @@ export function ForwardsPage() {
     !selected && !!editing && !!original && editing.lineId === lineId &&
     editing.exitId === exitId && editing.compatGroup === group &&
     editing.port === (fixedPort ?? Number(port))
-  const canSave = !!selected || keepLegacy
+  const portTaken = localPortConflict(exits, lineId, fixedPort ?? Number(port)) &&
+    (editing?.lineId !== lineId || editing.port !== (fixedPort ?? Number(port)))
+  const canSave = !portTaken && (!!selected || keepLegacy)
 
   let placeholder = "请选择落地节点"
   let hint = "仅显示与入口线路类型相同、兼容分组一致的 TCP 落地。"
@@ -146,6 +149,10 @@ export function ForwardsPage() {
 
   async function changeRule(rule: ForwardRule) {
     const exit = exits.find((item) => item.id === rule.exitId)
+    if (!rule.enabled && exit && pendingLocal(lines.find((l) => l.id === rule.lineId), exit, rule.compatGroup)) {
+      toast.error("待本机授权，请在落地管理复制授权命令")
+      return
+    }
     if (!rule.enabled && (!exit || !eligible(rule, exit, lines.find((l) => l.id === rule.lineId)))) {
       toast.error("请先将入口和落地设为相同的线路类型，并检查 TCP 兼容分组。")
       return
@@ -411,7 +418,7 @@ export function ForwardsPage() {
                 onChange={(e) => {
                   const nextLine = lines.find((l) => l.id === e.target.value)
                   const target = exits.find((x) => x.id === exitId)
-                  if (!target || !sameProtocol(nextLine, target)) setExitId("")
+                  if (!target || !selectable(nextLine, target)) setExitId("")
                   setGroup("")
                   setLineId(e.target.value)
                   setError("")
@@ -444,6 +451,7 @@ export function ForwardsPage() {
                   入口 {ingress(selectedLine)} → 监听 {endpoint(selectedLine.host, fixedPort)}
                 </p>
               )}
+              {portTaken && <p role="alert" className="text-destructive">监听端口已被本机落地占用，请更换端口。</p>}
               {conflict && (
                 <p className="text-sm text-destructive">
                   此入口已有转发，请在原规则上切换落地。
@@ -491,8 +499,9 @@ export function ForwardsPage() {
                 role="status"
                 className="break-words text-xs leading-5 text-muted-foreground"
               >
-                {keepLegacy && "原规则可改备注，不可按旧分类重新转发。"}{hint}
-                {protocol && !groups.length && (
+                {keepLegacy && "可保留原配置修改备注。"}
+                {pending ? "本机落地待授权，请在落地管理复制授权命令。" : hint}
+                {(pending || (protocol && !groups.length)) && (
                   <Link to="/exits" className="ml-1 underline underline-offset-2">
                     查看落地管理
                   </Link>

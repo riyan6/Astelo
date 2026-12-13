@@ -79,11 +79,19 @@ func (t tx) network() M {
 	lines, exits, states := []any{}, []any{}, []M{}
 	for _, x := range b.Exits {
 		var rev int64
-		t.scan("select endpoint_rev from exits where id=?", []any{x.ID}, &rev)
+		var uid, line string
+		t.scan(`select x.endpoint_rev,coalesce(l.uid,''),coalesce(l.id,'') from exits x left join lines l on l.uid=x.local_line_uid where x.id=?`, []any{x.ID}, &rev, &uid, &line)
+		var ready *bool
+		if uid != "" {
+			ok := serviceAllowed(uid, t.grants(uid), protocol.Target{LocalLine: uid, Host: x.Host, Port: x.Port})
+			ready = &ok
+		}
 		exits = append(exits, struct {
 			Exit
-			Rev int64 `json:"endpointRev"`
-		}{x, rev})
+			Rev        int64  `json:"endpointRev"`
+			LocalLine  string `json:"localLineId,omitempty"`
+			LocalReady *bool  `json:"localReady,omitempty"`
+		}{x, rev, line, ready})
 	}
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues string
@@ -169,9 +177,9 @@ func publish(t tx, action, detail, retry string) M {
 		var rev int64
 		t.scan("select uid,desired_rev from lines where id=?", []any{l.ID}, &uid, &rev)
 		routes := []protocol.Route{}
-		t.each(`select r.id,r.port,r.epoch,x.uid,x.id,x.endpoint_rev,x.host,x.port,x.signature from rules r join exits x on x.id=r.exit_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
+		t.each(`select r.id,r.port,r.epoch,x.uid,x.id,x.endpoint_rev,x.host,x.port,x.signature,coalesce(x.local_line_uid,'') from rules r join exits x on x.id=r.exit_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
 			var a protocol.Route
-			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature))
+			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
 			routes = append(routes, a)
 		})
 		raw, _ := t.snapshot(uid, rev)
@@ -275,6 +283,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	if group != a.Group {
 		fail(422, "COMPAT_GROUP_MISMATCH", "落地与规则兼容分组不一致")
 	}
+	t.checkLocalRule(&a, old, action, host)
 	moving := old != nil && (old.Line != a.Line || old.Group != a.Group)
 	if moving && (*old.Enabled || *a.Enabled) {
 		fail(409, "DRAIN_REQUIRED", "请先停用并等待撤下确认")
@@ -291,7 +300,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 		if strings.EqualFold(a.ID, r.Rule) {
 			return moving || old == nil || line != a.Line
 		}
-		return host == h && a.Port == r.Listen
+		return host == h && (a.Port == r.Listen || r.LocalLine != "" && a.Port == r.Port)
 	})
 	if old == nil || old.Line != a.Line {
 		var n int

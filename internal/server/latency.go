@@ -27,10 +27,12 @@ func (t tx) samples(uid, id string, b []byte) M {
 	} else {
 		require(a.Minute <= now()/60000 && a.Minute >= now()/60000-1 && now() < start+120000, "采样过期")
 	}
+	services := t.grants(uid)
 	seen := map[string]bool{}
 	accepted := 0
 	for _, s := range a.Items {
-		require(!seen[s.UID] && s.At >= start && s.At < end && s.At <= now()+5000 && t.scan("select 1 from exits where uid=? and endpoint_rev=? and protocol='TCP'", []any{s.UID, s.Rev}, new(int)), "样本目标或时间无效")
+		var target protocol.Target
+		require(!seen[s.UID] && s.At >= start && s.At < end && s.At <= now()+5000 && t.scan("select host,port,coalesce(local_line_uid,'') from exits where uid=? and endpoint_rev=? and protocol='TCP'", []any{s.UID, s.Rev}, &target.Host, &target.Port, &target.LocalLine) && serviceAllowed(uid, services, target), "样本目标或时间无效")
 		seen[s.UID] = true
 		switch s.Status {
 		case "ok":
@@ -61,7 +63,7 @@ func (t tx) latency(r *http.Request, path string, b []byte, measure bool) (int, 
 	switch r.Method + " " + path {
 	case "GET latency/matrix":
 		items := []M{}
-		t.each(`select l.id,x.id,x.endpoint_rev,coalesce(m.status,'unknown'),m.measured_at,m.delay_us from lines l cross join exits x left join latest m on l.uid=m.line_uid and x.uid=m.exit_uid and x.endpoint_rev=m.endpoint_rev where x.protocol='TCP' and (?='' or l.id=?)`, []any{line, line}, func(row *sql.Rows) {
+		t.each(`select l.id,x.id,x.endpoint_rev,coalesce(m.status,'unknown'),m.measured_at,m.delay_us from lines l cross join exits x left join latest m on l.uid=m.line_uid and x.uid=m.exit_uid and x.endpoint_rev=m.endpoint_rev where x.protocol='TCP' and (x.local_line_uid is null or x.local_line_uid=l.uid) and (?='' or l.id=?)`, []any{line, line}, func(row *sql.Rows) {
 			var l, x, s string
 			var rev int64
 			var ts, d *int64

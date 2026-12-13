@@ -14,6 +14,16 @@ func (t tx) validateLine(l *Line) {
 	l.validate()
 	l.Type = clean(l.Type, 100)
 	l.EntryHost = strings.TrimSpace(l.EntryHost)
+	if t.scan(`select 1 from exits x join lines l on l.uid=x.local_line_uid where
+ (l.id=? and x.host<>?) or (l.id<>? and x.host=?) or (x.host=? and x.port=?)`,
+		[]any{l.ID, l.Host, l.ID, l.Host, l.Host, l.ListenPort}, new(int)) {
+		fail(409, "LOCAL_SERVICE_IN_USE", "本机落地已关联此 VPS，请核对地址和监听端口")
+	}
+	if l.ListenPort != 0 {
+		t.reserved(func(_ string, h string, r protocol.Route) bool {
+			return h == l.Host && r.LocalLine != "" && r.Port == l.ListenPort
+		})
+	}
 	if l.EntryHost == "" && l.EntryPort == 0 && l.ListenPort == 0 {
 		// 修改直连线路地址时，也不能把已有监听移到其他线路预留的端口。
 		if t.scan(`select 1 from rules r join lines l on l.id<>r.line_id

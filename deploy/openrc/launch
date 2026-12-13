@@ -1,0 +1,16 @@
+#!/bin/sh
+# supervise-daemon re-executes this on each respawn. Tie the log to this exact PID.
+set -eu
+umask 077
+cd /run/astelo-agent
+if [ -e current.log ]; then mv -f current.log previous.log; fi
+exec >current.log 2>&1
+printf '%s\n' "$$" > agent.pid
+ulimit -n 32768
+caps=-all
+if jq -e 'any(.allowedPorts[]; .[0] < 1024)' /etc/astelo-agent/config.json >/dev/null; then
+    caps=-all,+net_bind_service
+fi
+exec setpriv --reuid=astelo-agent --regid=astelo-agent --clear-groups --no-new-privs \
+    --bounding-set="$caps" --inh-caps="$caps" --ambient-caps="$caps" --reset-env \
+    /opt/astelo/astelo-agent --config /etc/astelo-agent/config.json

@@ -4,6 +4,7 @@ import (
 	"astral/internal/protocol"
 	"crypto/ed25519"
 	"database/sql"
+	_ "embed"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -25,9 +26,16 @@ type enrollmentPlan struct {
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$`)
 var installerHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
+//go:embed alpine-bootstrap.sh
+var alpineBootstrap string
+
+func agentCommand(body string) string {
+	return "(set -eu; umask 077; " + strings.TrimSpace(alpineBootstrap) + " " + body + ")"
+}
+
 // 命令中只有校验后的发行标识、SHA、管理地址和一次性随机票。线路名称等自由文本不进入 shell。
 func installCommand(origin, code string) string {
-	return fmt.Sprintf(`(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/install.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && printf '%%s\n' '%s' | bash "$tmp" join --server '%s')`, protocol.BuildVersion, protocol.InstallerSHA256, code, origin)
+	return agentCommand(fmt.Sprintf(`tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/install.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && printf '%%s\n' '%s' | bash "$tmp" join --server '%s'`, protocol.BuildVersion, protocol.InstallerSHA256, code, origin))
 }
 
 func (t tx) plan(line string, manual int) enrollmentPlan {
@@ -66,7 +74,7 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 	}
 	if len(p.Ports) == 0 {
 		require(manual >= 1 && manual <= 65535, "请填写要允许的监听端口")
-		if t.otherMapping(line, p.Host, manual) || t.scan("select 1 from rules where line_host=? and port=?", []any{p.Host, manual}, new(int)) {
+		if t.scan("select 1 from exits where local_line_uid=? and port=?", []any{p.UID, manual}, new(int)) || t.otherMapping(line, p.Host, manual) || t.scan("select 1 from rules where line_host=? and port=?", []any{p.Host, manual}, new(int)) {
 			fail(409, "LISTENER_CONFLICT", "该监听端口已分配给其他线路")
 		}
 		p.Ports = []int{manual}
@@ -90,20 +98,26 @@ func (p enrollmentPlan) digest() string {
 }
 
 // 只生成原机维护命令。指纹用于防止粘贴到其他入口，不是换绑或登录凭据。
-func (t tx) maintenanceCommand(line, action string) string {
-	require(action == "redeploy" || action == "uninstall", "请选择部署或卸载")
+func (t tx) maintenanceCommand(line, action, host string, port int) string {
+	require(action == "redeploy" || action == "uninstall" || action == "authorize-local", "请选择部署或卸载")
 	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentUpgradeSHA256) {
 		fail(503, "INSTALLER_UNAVAILABLE", "请使用带入口维护脚本校验值的官方发行版")
 	}
-	var uid, binding string
-	if !protocol.ID.MatchString(line) || !t.scan("select uid from lines where id=?", []any{line}, &uid) {
+	var uid, binding, entry string
+	if !protocol.ID.MatchString(line) || !t.scan("select uid,host from lines where id=?", []any{line}, &uid, &entry) {
 		fail(404, "NOT_FOUND", "线路不存在")
 	}
 	if !t.scan("select binding_id from agents where line_uid=?", []any{uid}, &binding) {
 		fail(409, "NOT_BOUND", "线路未绑定，请刷新后复制首次安装命令")
 	}
 	fingerprint := protocol.Hash([]byte(uid + "\n" + binding + "\n"))
-	return fmt.Sprintf(`(set -eu; umask 077; tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/upgrade-agent.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && bash "$tmp" %s %s)`, protocol.BuildVersion, protocol.AgentUpgradeSHA256, action, fingerprint)
+	if action == "authorize-local" {
+		svc := protocol.LocalService{Host: host, Port: port}
+		require(svc.Valid() && host == entry && t.scan(`select 1 from exits where local_line_uid=? and host=? and port=? and protocol='TCP'`, []any{uid, host, port}, new(int)), "请先保存属于这条线路的同机落地")
+		// 只拼接经过 PublicHost 验证的规范主机与数值端口，不拼接资产名称或备注。
+		fingerprint += fmt.Sprintf(" '%s' %d", host, port)
+	}
+	return agentCommand(fmt.Sprintf(`tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/upgrade-agent.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && bash "$tmp" %s %s`, protocol.BuildVersion, protocol.AgentUpgradeSHA256, action, fingerprint))
 }
 
 // 该响应含短期票据，不能像普通配置修改那样把明文响应写入幂等缓存。
@@ -118,11 +132,14 @@ func (t tx) enrollment(line, match string, b []byte) M {
 	var req struct {
 		ListenPort int    `json:"listenPort"`
 		Action     string `json:"action"`
+		Host       string `json:"host"`
+		Port       int    `json:"port"`
 	}
 	decode(b, &req)
+	require(req.Action == "authorize-local" || (req.Host == "" && req.Port == 0), "仅同机授权可指定落地地址")
 	if req.Action != "" {
 		require(req.ListenPort == 0, "原机维护不能指定监听端口")
-		return M{"command": t.maintenanceCommand(line, req.Action)}
+		return M{"command": t.maintenanceCommand(line, req.Action, req.Host, req.Port)}
 	}
 	p := t.plan(line, req.ListenPort)
 	code := random(32)

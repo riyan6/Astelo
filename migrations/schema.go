@@ -11,4 +11,7 @@ var FixedEntry string
 //go:embed 003_enrollment.sql
 var Enrollment string
 
-const Version = 3
+//go:embed 004_local_services.sql
+var LocalServices string
+
+const Version = 4
