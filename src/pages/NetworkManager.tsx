@@ -29,6 +29,8 @@ import {
   validateHost,
   endpoint,
   ingress,
+  mappings,
+  type EntryMapping,
   type Line,
   type ExitNode,
 } from "@/lib/network"
@@ -40,7 +42,8 @@ function protocolLabel(value: string) {
   return proxyProtocolLabel(value) || (value ? "旧分类：" + value : "未设置")
 }
 
-function LineTypeField({ value, editing, onChange }: {
+function LineTypeField({ value, editing, onChange, id = "field-type" }: {
+  id?: string
   value: string
   editing: boolean
   onChange: (value: string) => void
@@ -50,11 +53,11 @@ function LineTypeField({ value, editing, onChange }: {
   const required = !editing || !!protocol
   return (
     <div className="grid min-w-0 gap-2">
-      <Label htmlFor="field-type">线路类型{required && " *"}</Label>
+      <Label htmlFor={id}>线路类型{required && " *"}</Label>
       <select
-        id="field-type"
+        id={id}
         className={selectClass}
-        aria-describedby="type-hint"
+        aria-describedby={id + "-hint"}
         required={required}
         value={protocol}
         onChange={(event) => onChange(event.target.value)}
@@ -62,8 +65,82 @@ function LineTypeField({ value, editing, onChange }: {
         <option value="" disabled>{required ? "请选择代理协议" : label}</option>
         {proxyProtocols.map((p) => <option key={p} value={p}>{protocolLabel(p)}</option>)}
       </select>
-      <p id="type-hint" className="text-xs text-muted-foreground">仅可转发到同协议的 TCP 落地。</p>
+      <p id={id + "-hint"} className="text-xs text-muted-foreground">仅可转发到同协议的 TCP 落地。</p>
     </div>
+  )
+}
+
+function MappingsEditor({ line, editing, onChange }: {
+  line: Line
+  editing: boolean
+  onChange: (value: Line) => void
+}) {
+  const { rules, lineStates } = useNetwork()
+  const state = lineStates.find((s) => s.lineId === line.id)
+  const first = { entryHost: line.entryHost ?? "", entryPort: line.entryPort ?? 0, listenPort: line.listenPort ?? 0, type: line.type }
+  const rows = [first, ...(line.additionalMappings ?? [])]
+  function replace(next: EntryMapping[]) {
+    const [primary, ...additionalMappings] = next
+    onChange({ ...line, ...primary, entryPort: primary.entryPort || undefined, listenPort: primary.listenPort || undefined, additionalMappings })
+  }
+  return (
+    <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3">
+      <legend className="px-1 text-sm font-medium">入口映射</legend>
+      <p className="text-xs leading-5 text-muted-foreground">
+        直连只选线路类型。固定入口可添加多组映射，共用一个 Agent，在「规则」中分别选择落地。
+      </p>
+      {rows.map((m, i) => {
+        const field = (name: string) => i ? name + "-" + (i + 1) : name
+        const update = (patch: Partial<EntryMapping>) => replace(rows.map((row, n) => n === i ? { ...row, ...patch } : row))
+        const used = rules.some((r) => r.lineId === line.id && r.port === m.listenPort)
+        return (
+          <div key={i} className="grid min-w-0 gap-2 not-first:border-t not-first:pt-2">
+            {rows.length > 1 && (
+              <div className="flex items-center justify-between">
+                <span className="font-medium">映射 {i + 1}</span>
+                {used ? <span className="text-xs text-muted-foreground">已有转发</span> :
+                  <Button type="button" variant="ghost" size="xs" aria-label={"移除映射 " + (i + 1)}
+                    onClick={() => replace(rows.filter((_, n) => i !== n))}><Trash2Icon />移除</Button>}
+              </div>
+            )}
+            <Label htmlFor={field("entry-host")}>入口地址</Label>
+            <Input id={field("entry-host")} value={m.entryHost} required={rows.length > 1}
+              placeholder="客户端连接的域名或 IP" spellCheck={false} onChange={(e) => update({entryHost:e.target.value})} />
+            <div className="grid grid-cols-2 gap-3">
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={field("entry-port")}>入口端口</Label>
+                <Input id={field("entry-port")} type="number" min={1} max={65535} required={rows.length > 1}
+                  placeholder="对外端口" value={m.entryPort || ""} onChange={(e) => update({entryPort:Number(e.target.value)})} />
+              </div>
+              <div className="grid min-w-0 gap-2">
+                <Label htmlFor={field("listen-port")}>监听端口</Label>
+                <Input id={field("listen-port")} type="number" min={1} max={65535} required={rows.length > 1}
+                  placeholder="VPS 本地端口" value={m.listenPort || ""} onChange={(e) => update({listenPort:Number(e.target.value)})} />
+              </div>
+            </div>
+            <LineTypeField id={field("field-type")} value={m.type} editing={editing && i===0} onChange={(type) => update({type})} />
+            {m.entryHost && !!m.entryPort && line.host && !!m.listenPort && (
+              <p className="break-all rounded-md bg-muted p-2 font-mono text-xs leading-5">
+                {endpoint(m.entryHost, m.entryPort)} → {endpoint(line.host, m.listenPort)}
+              </p>
+            )}
+          </div>
+        )
+      })}
+      <Button type="button" variant="outline" size="sm" disabled={rows.length >= 256}
+        onClick={() => replace([...rows, {entryHost: rows.at(-1)?.entryHost || line.host, entryPort: 0, listenPort: 0, type: rows.at(-1)?.type ?? ""}])}>
+        <PlusIcon />添加端口映射
+      </Button>
+      {state?.agentBound && rows.some((row) => row.listenPort > 0 && row.listenPort < 1024 && !rules.some((r) => r.lineId === line.id && r.port === row.listenPort)) && (
+        <p className="text-xs leading-5 text-muted-foreground">低于 1024 的监听端口须已在原机配置中允许，普通升级不会增加低端口权限。</p>
+      )}
+      {rows.length > 1 && state?.agentBound && !state.fixedSync && (
+        <p className="text-xs leading-5 text-muted-foreground">
+          {state.panelEnrolled ? "请先将原机 Agent 升级至 beta.11 并等待上线，再启用新增端口。" : "手动部署的 Agent 沿用本机端口范围。"}
+        </p>
+      )}
+      <p className="text-xs leading-5 text-muted-foreground">保存映射不会启动监听，配置并启用转发后才会生效。</p>
+    </fieldset>
   )
 }
 
@@ -130,7 +207,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         item.host,
         "port" in item ? endpoint(item.host, item.port) : item.type,
         "agent" in item ? ingress(item) : "",
-        "agent" in item && item.listenPort ? endpoint(item.host, item.listenPort) : "",
+        ...("agent" in item ? mappings(item).flatMap((m) => [endpoint(m.entryHost,m.entryPort), endpoint(item.host,m.listenPort),protocolLabel(m.type)]) : []),
         "port" in item ? item.compatGroup : "",
         "port" in item ? item.ipType : "",
         protocolLabel("agent" in item ? item.type : item.ipType),
@@ -188,8 +265,19 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
             !cleaned.listenPort
           )
             throw new Error("请完整填写入口地址、入口端口和监听端口，直连线路可全部留空")
-          if (rules.some((r) => r.lineId === cleaned.id && r.port !== cleaned.listenPort))
-            throw new Error("现有转发使用了其他监听端口，请先处理原转发")
+          const rows = mappings(cleaned)
+          const ports = new Set<number>()
+          const addresses = new Set<string>()
+          for (const m of rows) {
+            const address = endpoint(m.entryHost.trim().toLowerCase(), m.entryPort)
+            if (!validateHost(m.entryHost.trim()) || !m.entryPort || !m.listenPort)
+              throw new Error("请完整填写每组映射的入口地址、入口端口和监听端口")
+            if (ports.has(m.listenPort) || addresses.has(address)) throw new Error("入口地址和端口组合、监听端口都不能重复")
+            ports.add(m.listenPort)
+            addresses.add(address)
+          }
+          if (rules.some((r) => r.lineId === cleaned.id && !ports.has(r.port)))
+            throw new Error("请保留已有转发对应的监听端口，或先移除对应转发")
         }
         await saveLine(cleaned, rev, editing)
       } else {
@@ -377,6 +465,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               const statusLabel = state?.retirementPending ? "待下线"
                 : state?.agentBound && line?.agent === "未安装" ? "待连接" : line?.agent
               const typeLabel = protocolLabel("agent" in item ? item.type : item.ipType)
+              const entries = mappings(line)
               const directPorts = refs.map((r) => r.port).sort((a,b) => a-b).join(", ")
               return (
                 <TableRow key={item.id}>
@@ -407,9 +496,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   <TableCell><span className="flex items-center gap-1.5"><NodeFlag region={item.region} className="size-4 shrink-0" />{item.region}</span></TableCell>
                   {"agent" in item ? (
                     <>
-                      <TableCell className="max-w-52 truncate" title={item.entryHost || item.host}>{item.entryHost || item.host}</TableCell>
-                      <TableCell className="max-w-32 truncate" title={item.entryPort ? undefined : directPorts}>{item.entryPort || directPorts || "—"}</TableCell>
-                      <TableCell className="max-w-32 truncate" title={item.listenPort ? undefined : directPorts}>{item.listenPort || directPorts || "—"}</TableCell>
+                      <TableCell className="max-w-52">{entries.length ? entries.map((m) => <div key={m.listenPort} className="truncate leading-5" title={m.entryHost}>{m.entryHost}</div>) : <div className="truncate" title={item.host}>{item.host}</div>}</TableCell>
+                      <TableCell className="max-w-32 truncate" title={entries.length ? undefined : directPorts}>{entries.length ? entries.map((m) => <div className="leading-5" key={m.listenPort}>{m.entryPort}</div>) : directPorts || "—"}</TableCell>
+                      <TableCell className="max-w-32 truncate" title={entries.length ? undefined : directPorts}>{entries.length ? entries.map((m) => <div className="leading-5" key={m.listenPort}>{m.listenPort}</div>) : directPorts || "—"}</TableCell>
                     </>
                   ) : (
                     <>
@@ -419,7 +508,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                       <TableCell className="max-w-36 truncate" title={item.compatGroup}>{item.protocol === "TCP" ? item.compatGroup : "仅登记"}</TableCell>
                     </>
                   )}
-                  <TableCell className="max-w-36 truncate" title={typeLabel}>{typeLabel}</TableCell>
+                  <TableCell className="max-w-36 truncate" >{entries.length ? entries.map((m) => <div key={m.listenPort} className="truncate leading-5" title={protocolLabel(m.type)}>{protocolLabel(m.type)}</div>) : typeLabel}</TableCell>
                   <TableCell className="max-w-36 truncate" title={item.provider}>{item.provider || "—"}</TableCell>
                   <TableCell>{item.expires || "—"}</TableCell>
                   <TableCell className="max-w-40 truncate text-muted-foreground" title={item.remark}>{item.remark || "—"}</TableCell>
@@ -525,62 +614,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                     <p className="text-xs leading-5 text-muted-foreground">{localAddressHint}</p>
                   )}
               </div>
-              {"agent" in draft && (
-                <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3">
-                  <legend className="px-1 text-sm font-medium">固定入口映射（可选）</legend>
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    直连线路留空，端口在转发中设置。已有 IEPL 等固定映射时，填写服务商给你的入口和 VPS 实际接收的端口。
-                  </p>
-                  <div className="grid min-w-0 gap-2">
-                    <Label htmlFor="entry-host">入口地址</Label>
-                    <Input
-                      id="entry-host"
-                      value={draft.entryHost ?? ""}
-                      spellCheck={false}
-                      placeholder="客户端连接的域名或 IP"
-                      onChange={(e) => setField("entryHost", e.target.value)}
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-3">
-                    <div className="grid min-w-0 gap-2">
-                      <Label htmlFor="entry-port">入口端口</Label>
-                      <Input
-                        id="entry-port"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        placeholder="对外端口"
-                        value={draft.entryPort ?? ""}
-                        onChange={(e) =>
-                          setField("entryPort", e.target.value ? Number(e.target.value) : undefined)
-                        }
-                      />
-                    </div>
-                    <div className="grid min-w-0 gap-2">
-                      <Label htmlFor="listen-port">监听端口</Label>
-                      <Input
-                        id="listen-port"
-                        type="number"
-                        min={1}
-                        max={65535}
-                        placeholder="VPS 本地端口"
-                        value={draft.listenPort ?? ""}
-                        onChange={(e) =>
-                          setField("listenPort", e.target.value ? Number(e.target.value) : undefined)
-                        }
-                      />
-                    </div>
-                  </div>
-                  {draft.entryHost && !!draft.entryPort && draft.host && !!draft.listenPort && (
-                    <p className="break-all rounded-md bg-muted p-2 font-mono text-xs leading-5">
-                      {ingress(draft)} → {endpoint(draft.host, draft.listenPort)}
-                    </p>
-                  )}
-                  <p className="text-xs leading-5 text-muted-foreground">
-                    保存线路不会启动监听。请确保端口空闲且在 Agent 允许范围内。
-                  </p>
-                </fieldset>
-              )}
+              {"agent" in draft && <MappingsEditor line={draft} editing={editing} onChange={(next) => { setError(""); setDraft(next) }} />}
               {"port" in draft && (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="grid min-w-0 gap-2">
@@ -633,11 +667,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                <LineTypeField
-                  editing={editing}
-                  value={"agent" in draft ? draft.type : draft.ipType}
-                  onChange={(value) => setField("agent" in draft ? "type" : "ipType", value)}
-                />
+                {"port" in draft && <LineTypeField editing={editing} value={draft.ipType} onChange={(value) => setField("ipType", value)} />}
                 {"agent" in draft && (
                   <div className="grid min-w-0 content-start gap-2">
                     <Label htmlFor="node-status">Agent 状态</Label>

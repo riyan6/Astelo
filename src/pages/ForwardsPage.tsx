@@ -19,7 +19,7 @@ import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
-import { eligible, endpoint, ingress, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule } from "@/lib/network"
+import { eligible, endpoint, ingress, lineAt, mappingAt, mappings, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -39,9 +39,13 @@ export function ForwardsPage() {
   const [rev, setRev] = React.useState(revision)
   const [groupChoice, setGroup] = React.useState("")
   const [port, setPort] = React.useState("")
-  const selectedLine = lines.find((line) => line.id === lineId)
-  const fixedPort = selectedLine?.listenPort
-  const conflict = fixedPort && rules.find((r) => r.lineId === lineId && r.id !== editing?.id)
+  const line = lines.find((item) => item.id === lineId)
+  const entries = mappings(line)
+  const occupied = (p: number) => rules.some((r) => r.lineId === lineId && r.id !== editing?.id && r.port === p)
+  const fixedPort = entries.find((m) => m.listenPort === Number(port))?.listenPort ??
+    entries.find((m) => !occupied(m.listenPort))?.listenPort ?? entries[0]?.listenPort
+  const selectedLine = line && lineAt(line, fixedPort ?? Number(port))
+  const conflict = !!fixedPort && occupied(fixedPort)
   const [remark, setRemark] = React.useState("")
   const [error, setError] = React.useState("")
 
@@ -149,7 +153,8 @@ export function ForwardsPage() {
 
   async function changeRule(rule: ForwardRule) {
     const exit = exits.find((item) => item.id === rule.exitId)
-    if (!rule.enabled && exit && pendingLocal(lines.find((l) => l.id === rule.lineId), exit, rule.compatGroup)) {
+    const owner = lines.find((l) => l.id === rule.lineId)
+    if (!rule.enabled && exit && pendingLocal(owner && lineAt(owner, rule.port), exit, rule.compatGroup)) {
       toast.error(localAgentHint)
       return
     }
@@ -372,13 +377,13 @@ export function ForwardsPage() {
                 {visible.map((rule) => {
                   const line = lines.find((item) => item.id === rule.lineId)
                   const exit = exits.find((item) => item.id === rule.exitId)
-                  const mapped = line?.listenPort === rule.port
-                  const host = mapped ? line.entryHost : line?.host
+                  const mapped = mappingAt(line, rule.port)
+                  const host = mapped?.entryHost ?? line?.host
                   return (
                     <TableRow key={rule.id}>
                       <TableCell className="max-w-40 truncate pl-4 font-medium" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
                       <TableCell className="max-w-48 truncate" title={host}>{host || "—"}</TableCell>
-                      <TableCell>{mapped ? line.entryPort : rule.port}</TableCell>
+                      <TableCell>{mapped?.entryPort ?? rule.port}</TableCell>
                       <TableCell title={line && endpoint(line.host, rule.port)}>{rule.port}</TableCell>
                       <TableCell className="max-w-40 truncate font-medium" title={exit?.name}>{exit?.name ?? "节点已不存在"}</TableCell>
                       <TableCell>{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
@@ -416,9 +421,8 @@ export function ForwardsPage() {
                 disabled={editing?.enabled}
                 value={lineId}
                 onChange={(e) => {
-                  const nextLine = lines.find((l) => l.id === e.target.value)
-                  const target = exits.find((x) => x.id === exitId)
-                  if (!target || !selectable(nextLine, target)) setExitId("")
+                  setPort("")
+                  setExitId("")
                   setGroup("")
                   setLineId(e.target.value)
                   setError("")
@@ -428,14 +432,23 @@ export function ForwardsPage() {
                 <option value="">请选择入口线路</option>
                 {lines.map((line) => (
                   <option key={line.id} value={line.id}>
-                    {line.name} · {proxyProtocolLabel(line.type) || "类型待补录"} · {ingress(line)}
+                    {line.name} · {line.additionalMappings?.length ? mappings(line).length + " 组入口映射" : (proxyProtocolLabel(line.type) || "类型待补录") + " · " + ingress(line)}
                   </option>
                 ))}
               </select>
             </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="forward-port">监听端口</Label>
-              <Input
+              {entries.length > 1 ? (
+                <select id="forward-port" className={selectClass + " w-full min-w-0"} value={fixedPort}
+                  onChange={(e) => { setPort(e.target.value); setExitId(""); setGroup(""); setError("") }}>
+                  {entries.map((m) => (
+                    <option key={m.listenPort} value={m.listenPort} disabled={occupied(m.listenPort)}>
+                      {m.listenPort} · {proxyProtocolLabel(m.type)} · {endpoint(m.entryHost, m.entryPort)}{occupied(m.listenPort) ? "（已配置）" : ""}
+                    </option>
+                  ))}
+                </select>
+              ) : <Input
                 id="forward-port"
                 type="number"
                 min="1"
@@ -445,10 +458,10 @@ export function ForwardsPage() {
                 value={fixedPort ?? port}
                 onChange={(e) => setPort(e.target.value)}
                 placeholder="例如 10001"
-              />
+              />}
               {selectedLine && fixedPort && (
                 <p className="break-all text-xs leading-5 text-muted-foreground">
-                  入口 {ingress(selectedLine)} → 监听 {endpoint(selectedLine.host, fixedPort)}
+                  入口 {ingress(selectedLine, fixedPort)} → 监听 {endpoint(selectedLine.host, fixedPort)}
                 </p>
               )}
               {portTaken && <p role="alert" className="text-destructive">监听端口已被本机落地占用，请更换端口。</p>}

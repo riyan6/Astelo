@@ -20,7 +20,14 @@ type Asset struct {
 	Expires  string `json:"expires"`
 	Remark   string `json:"remark"`
 }
+type EntryMapping struct {
+	EntryHost  string `json:"entryHost"`
+	EntryPort  int    `json:"entryPort"`
+	ListenPort int    `json:"listenPort"`
+	Type       string `json:"type"`
+}
 type Line struct {
+	Additional []EntryMapping `json:"additionalMappings,omitempty"`
 	Asset
 	Type       string `json:"type"`
 	EntryHost  string `json:"entryHost,omitempty"`
@@ -62,6 +69,17 @@ func (t tx) backup() Backup {
 		check(r.Scan(&l.ID, &l.Name, &l.Region, &l.Provider, &l.Host, &l.Expires, &l.Remark, &l.Type, &l.EntryHost, &l.EntryPort, &l.ListenPort))
 		b.Lines = append(b.Lines, l)
 	})
+	index := map[string]int{}
+	for i, l := range b.Lines {
+		index[l.ID] = i
+	}
+	t.each("select l.id,m.entry_host,m.entry_port,m.listen_port,m.type from additional_mappings m join lines l on l.id=m.line_id order by m.rowid", nil, func(r *sql.Rows) {
+		var id string
+		var m EntryMapping
+		check(r.Scan(&id, &m.EntryHost, &m.EntryPort, &m.ListenPort, &m.Type))
+		l := &b.Lines[index[id]]
+		l.Additional = append(l.Additional, m)
+	})
 	t.each("select id,name,region,provider,host,expires,remark,port,protocol,ip_type,compat_group from exits order by rowid", nil, func(r *sql.Rows) {
 		var x Exit
 		check(r.Scan(&x.ID, &x.Name, &x.Region, &x.Provider, &x.Host, &x.Expires, &x.Remark, &x.Port, &x.Protocol, &x.IPType, &x.Group))
@@ -94,11 +112,11 @@ func (t tx) network() M {
 		}{x, rev, line, ready})
 	}
 	for _, l := range b.Lines {
-		var uid, runtime, code, issues string
+		var uid, runtime, code, issues, agentVersion string
 		var rev int64
-		var bound bool
+		var bound, panel bool
 		var last, applied, failed *int64
-		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound)
+		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null,coalesce(version,''),coalesce(panel_enrolled,0) from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound, &agentVersion, &panel)
 		retiring := t.scan("select 1 from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, new(int))
 		if retiring {
 			t.scan("select applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &applied)
@@ -134,7 +152,7 @@ func (t tx) network() M {
 		case delivery == "applying":
 			sync = "applying"
 		}
-		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "appliedListeners": listeners})
+		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
 	}
 	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
 }
@@ -218,6 +236,7 @@ func (t tx) addLine(l Line) {
 	t.validateLine(&l)
 	uid := random(18)
 	t.exec("insert into lines(id,uid,name,region,provider,host,type,expires,remark,entry_host,entry_port,listen_port) values(?,?,?,?,?,?,?,?,?,?,?,?)", l.ID, uid, l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort)
+	t.saveAdditional(l)
 	b := encode(protocol.Snapshot{Schema: 1, Line: uid, Routes: []protocol.Route{}})
 	t.exec("insert into snapshots values(?,0,?,?,?)", uid, b, protocol.Hash(b), now())
 }
@@ -271,8 +290,16 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	var host, group, proto, sig, lineType, exitType string
 	var fixed int
 	require(t.scan("select id,host,listen_port,type from lines where id=?", []any{a.Line}, &a.Line, &host, &fixed, &lineType) && t.scan("select id,compat_group,protocol,signature,ip_type from exits where id=?", []any{a.Exit}, &a.Exit, &group, &proto, &sig, &exitType), "线路或落地不存在")
-	if fixed != 0 && a.Port != fixed {
-		fail(422, "LISTEN_PORT_MISMATCH", fmt.Sprintf("该线路的固定监听端口为 %d", fixed))
+	if fixed != 0 && !t.scan("select type from line_mappings where id=? and listen_port=?", []any{a.Line, a.Port}, &lineType) {
+		fail(422, "LISTEN_PORT_MISMATCH", "请选择该线路已配置的监听端口")
+	}
+	// 旧版只认安装时的本机端口。不要让新增映射产生它无法接收的整份配置。
+	if fixed != 0 && a.Port != fixed && *a.Enabled && action == saveRule &&
+		(old == nil || old.Port != a.Port || old.Line != a.Line || !*old.Enabled) {
+		var version string
+		if t.scan("select a.version from agents a join lines l on l.uid=a.line_uid where l.id=? and a.panel_enrolled and coalesce(a.version,'')<>''", []any{a.Line}, &version) && !fixedSync(version) {
+			fail(409, "AGENT_UPGRADE_REQUIRED", "请先在原机升级 Agent 至 beta.11 或更高版本，等待上线后再启用此端口")
+		}
 	}
 	if t.otherMapping(a.Line, host, a.Port) || t.scan("select 1 from rules where line_host=? and port=? and id<>?", []any{host, a.Port, a.ID}, new(int)) {
 		fail(409, "LISTENER_CONFLICT", "监听端口已占用，请直接切换原转发的落地")

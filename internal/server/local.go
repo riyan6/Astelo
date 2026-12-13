@@ -26,7 +26,7 @@ func (t tx) scopeTarget(a *protocol.Target, u *url.URL) {
 	if !svc.Valid() || (control != 443 && control == a.Port) {
 		fail(422, "TARGET_DENIED", "本机落地不能使用管理端口")
 	}
-	if t.scan("select 1 from lines where host=? and listen_port=? union all select 1 from rules where line_host=? and port=?", []any{a.Host, a.Port, a.Host, a.Port}, new(int)) {
+	if t.scan("select 1 from line_mappings where host=? and listen_port=? union all select 1 from rules where line_host=? and port=?", []any{a.Host, a.Port, a.Host, a.Port}, new(int)) {
 		fail(409, "LISTENER_CONFLICT", "本机服务端口与已有监听冲突")
 	}
 	t.reserved(func(_ string, h string, r protocol.Route) bool { return h == a.Host && r.Listen == a.Port })

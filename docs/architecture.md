@@ -4,7 +4,7 @@
 
 ## 管理机
 
-[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)、[002_fixed_entry.sql](../migrations/002_fixed_entry.sql)、[003_enrollment.sql](../migrations/003_enrollment.sql) 和 [004_local_services.sql](../migrations/004_local_services.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1–3 升到 4，旧版直连线路和已有固定映射保持原样，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
+[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)、[002_fixed_entry.sql](../migrations/002_fixed_entry.sql)、[003_enrollment.sql](../migrations/003_enrollment.sql)、[004_local_services.sql](../migrations/004_local_services.sql) 和 [005_multi_entry.sql](../migrations/005_multi_entry.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1–4 升到 5，旧版直连线路和已有固定映射保持原样，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
 
 [write.go](../internal/server/write.go) 在检查幂等记录后检查全局版本。事务内更新业务、操作、审计和首次响应，失败全部回滚。[network.go](../internal/server/network.go) 按端口排序生成线路快照，仅发布发生变化的线路。控制面新配置可在离线期间继续提交。最后确认版本至最新版本的快照并集保护尚不能释放的端口和资产。确认下线前禁止换绑。
 
@@ -16,7 +16,7 @@
 
 ## 入口
 
-固定映射由上游提供商维护，Astelo 不控制它。线路保存外部入口（entryHost、entryPort）、VPS 地址（host）和固定监听端口（listenPort）。[entry.go](../internal/server/entry.go) 校验冲突；只向 Agent 下发启用规则的本地 port 与落地，外部地址或端口变更不触发监听变更。直连线路仍可配置多条不同端口的规则。监听地址由 Agent 本地 listenIp 决定，并不使用外部入口地址绑定。
+固定映射由上游提供商维护，Astelo 不控制它。线路保存外部入口（entryHost、entryPort）、VPS 地址（host）和固定监听端口（listenPort）。第一组保留旧列，追加组由 additional_mappings 按线路和监听端口保存；line_mappings 视图合并两者。规则按线路、监听端口解析各自协议和外部端点。[entry.go](../internal/server/entry.go) 校验冲突；只向 Agent 下发启用规则的本地 port 与落地，外部地址或端口变更不触发监听变更。直连线路仍可配置多条不同端口的规则。监听地址由 Agent 本地 listenIp 决定，并不使用外部入口地址绑定。
 
 同机服务沿用普通落地表单。主控签名绑定唯一所属线路；[direct.go](../internal/agent/direct.go) 独立核对本机公网地址和管理机隔离，首次应用前对新增目标预检。若预检失败，整版不提交，旧监听和路由继续运行。
 

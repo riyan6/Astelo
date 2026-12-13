@@ -1,5 +1,5 @@
-**同机落地改为直接保存使用。** [先升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.10/docs/deployment.md#upgrade-server)并刷新，再[升级需要同机落地的入口 Agent](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.10/docs/deployment.md#upgrade-agent)一次。旧绑定和配置不变，Agent 重启会中断连接。普通远端入口无需更新。
+**同一台入口 VPS，一个 Agent 管多个固定端口。** [先升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#upgrade-server)并刷新，再[在原机升级 Agent](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#upgrade-agent)一次。保留绑定和已有规则，升级重启会中断连接。
 
-- 在落地管理填写唯一线路的 VPS 地址及代理服务端口，保存后直接建规则或切换，不再为每个端口运行命令。
-- 新模式只连接该入口实际持有的公网监听地址，不自动使用 NAT 映射或仅监听回环的服务。beta.9 原有精确回环配置保留。详见[同机落地说明](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.10/docs/deployment.md#local-service)。
-- 支持原版 systemd 及 Alpine OpenRC 入口升级。主控 SQLite 仍为 v4。
+- 线路管理 → 编辑 → 添加端口映射，入口地址允许重复，按端口分别选择 Shadowsocks 或 Vless。点「规则」为每组配置落地，独立切换。
+- 新机一次登记所有端口；标准面板入口已运行 443 时可热加 8443。反向加 443 需要原机具备低端口权限并允许该端口，升级不静默提权。详见[多端口说明](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#multi-entry)。
+- 主控 SQLite 自动升级至 v5。回退必须恢复升级前配套备份，不能直接用旧版打开新库。

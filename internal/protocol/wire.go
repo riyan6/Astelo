@@ -77,15 +77,16 @@ type Report struct {
 	Applying      *Version       `json:"applying"`
 }
 type Reply struct {
-	Time     int64           `json:"serverTime"`
-	Line     string          `json:"lineUid"`
-	Binding  string          `json:"bindingId"`
-	Desired  int64           `json:"desiredRev"`
-	Hash     string          `json:"sha256"`
-	Snapshot json.RawMessage `json:"snapshot"`
-	Catalog  int64           `json:"catalogRev"`
-	Job      string          `json:"refreshJobId"`
-	Measure  bool            `json:"measurementEnabled"`
+	FixedProof string          `json:"fixedProof,omitempty"`
+	Time       int64           `json:"serverTime"`
+	Line       string          `json:"lineUid"`
+	Binding    string          `json:"bindingId"`
+	Desired    int64           `json:"desiredRev"`
+	Hash       string          `json:"sha256"`
+	Snapshot   json.RawMessage `json:"snapshot"`
+	Catalog    int64           `json:"catalogRev"`
+	Job        string          `json:"refreshJobId"`
+	Measure    bool            `json:"measurementEnabled"`
 }
 type Catalog struct {
 	Rev     int64    `json:"catalogRev"`
@@ -175,4 +176,9 @@ func Strict(b []byte, v any) error {
 	d = json.NewDecoder(bytes.NewReader(b))
 	d.DisallowUnknownFields()
 	return d.Decode(v)
+}
+
+// FixedMessage 只覆盖本线路、本次绑定、该版快照里的精确监听。不能移植到其他快照或签名用途。
+func FixedMessage(line, binding, hash string) []byte {
+	return []byte("astral-fixed-listeners-v1\n" + line + "\n" + binding + "\n" + hash)
 }

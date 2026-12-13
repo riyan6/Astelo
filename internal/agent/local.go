@@ -21,12 +21,7 @@ func (a *Agent) localEndpoint(t protocol.Target) bool {
 	if t.LocalLine == "" || t.LocalLine != a.Line || !svc.Valid() || t.Host == a.control {
 		return false
 	}
-	for _, p := range a.Ports {
-		if t.Port >= p[0] && t.Port <= p[1] {
-			return false
-		}
-	}
-	return true
+	return !a.staticPort(t.Port) && (a.engine == nil || !a.engine.Listening(t.Port))
 }
 
 func (a *Agent) validateLocalConfig(u *url.URL) error {

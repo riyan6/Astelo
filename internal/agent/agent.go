@@ -29,25 +29,27 @@ import (
 const syncInterval = 5 * time.Second
 
 type Config struct {
-	LocalServices []protocol.LocalService `json:"localServices,omitempty"`
-	ServerURL     string                  `json:"serverUrl"`
-	Line          string                  `json:"lineUid"`
-	Binding       string                  `json:"bindingId"`
-	TokenFile     string                  `json:"tokenFile"`
-	StateDir      string                  `json:"stateDir"`
-	Listen        string                  `json:"listenIp"`
-	Ports         [][2]int                `json:"allowedPorts"`
-	PublicKey     string                  `json:"publicKey"`
-	Deny          []string                `json:"denyIPs"`
-	CAFile        string                  `json:"caFile"`
-	Max, PerPort  int
+	ManagedMappings *bool                   `json:"managedMappings,omitempty"`
+	LocalServices   []protocol.LocalService `json:"localServices,omitempty"`
+	ServerURL       string                  `json:"serverUrl"`
+	Line            string                  `json:"lineUid"`
+	Binding         string                  `json:"bindingId"`
+	TokenFile       string                  `json:"tokenFile"`
+	StateDir        string                  `json:"stateDir"`
+	Listen          string                  `json:"listenIp"`
+	Ports           [][2]int                `json:"allowedPorts"`
+	PublicKey       string                  `json:"publicKey"`
+	Deny            []string                `json:"denyIPs"`
+	CAFile          string                  `json:"caFile"`
+	Max, PerPort    int
 }
 type state struct {
-	Binding  string
-	Upper    int64
-	Current  *protocol.Version
-	Snapshot json.RawMessage
-	Rejected *protocol.Version
+	FixedProof string `json:"FixedProof,omitempty"`
+	Binding    string
+	Upper      int64
+	Current    *protocol.Version
+	Snapshot   json.RawMessage
+	Rejected   *protocol.Version
 }
 type Agent struct {
 	Config
@@ -246,9 +248,17 @@ func (a *Agent) save(next state) error {
 	return nil
 }
 func (a *Agent) validate(raw []byte, v *protocol.Version) ([]protocol.Route, error) {
+	return a.validateFixed(raw, v, "")
+}
+func (a *Agent) validateFixed(raw []byte, v *protocol.Version, proof string) ([]protocol.Route, error) {
 	var snap protocol.Snapshot
 	if len(raw) > 1<<20 || v == nil || protocol.Hash(raw) != v.Hash || protocol.Strict(raw, &snap) != nil || snap.Line != a.Line || snap.Schema != 1 || snap.Rev != v.Rev || snap.Routes == nil || len(snap.Routes) > 256 {
 		return nil, invalidSnapshot
+	}
+	managed := a.acceptsFixed(v, proof)
+	listeners := make(map[int]bool, len(snap.Routes))
+	for _, r := range snap.Routes {
+		listeners[r.Listen] = true
 	}
 	seen := map[string]bool{}
 	last := 0
@@ -258,14 +268,16 @@ func (a *Agent) validate(raw []byte, v *protocol.Version) ([]protocol.Route, err
 		}
 		seen[r.Rule] = true
 		last = r.Listen
-		allowed := false
-		for _, p := range a.Ports {
-			if r.Listen >= p[0] && r.Listen <= p[1] {
-				allowed = true
+		if !a.staticPort(r.Listen) {
+			if managed && r.Listen > 0 && r.Listen < 1024 {
+				return nil, errors.New("LOW_PORT_REQUIRED")
+			}
+			if !managed || !a.extensiblePort(r.Listen) {
+				return nil, errors.New("LISTEN_DENIED")
 			}
 		}
-		if !allowed {
-			return nil, errors.New("LISTEN_DENIED")
+		if r.LocalLine != "" && listeners[r.Port] {
+			return nil, localAddressDenied
 		}
 		if r.Host == "" || !r.Approved(a.key) || protocol.Host(r.Host) != r.Host || r.Port < 1 || r.Port > 65535 || r.Host == a.control {
 			return nil, denied
@@ -380,7 +392,7 @@ func (a *Agent) step(ctx context.Context) (protocol.Reply, bool, error) {
 	if a.state.Rejected != nil && a.state.Rejected.Rev >= v.Rev {
 		return r, false, fatal
 	}
-	routes, e := a.validate(r.Snapshot, v)
+	routes, e := a.validateFixed(r.Snapshot, v, r.FixedProof)
 	if errors.Is(e, invalidSnapshot) {
 		return r, false, errors.Join(fatal, e)
 	}
@@ -423,6 +435,14 @@ func (a *Agent) step(ctx context.Context) (protocol.Reply, bool, error) {
 	if e == nil {
 		next.Current = v
 		next.Snapshot = r.Snapshot
+		// 普通静态配置保持历史状态文件兼容；热增端口需保留证明供离线恢复。
+		next.FixedProof = ""
+		for _, route := range routes {
+			if !a.staticPort(route.Listen) {
+				next.FixedProof = r.FixedProof
+				break
+			}
+		}
 		next.Rejected = nil
 		_, e = a.engine.Apply(routes, false, func() error { return a.save(next) })
 		if e == nil {
@@ -477,7 +497,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		}
 		a.seq = a.state.Upper
 		if a.state.Current != nil {
-			a.routes, e = a.validate(a.state.Snapshot, a.state.Current)
+			a.routes, e = a.validateFixed(a.state.Snapshot, a.state.Current, a.state.FixedProof)
 			if e != nil {
 				return e
 			}

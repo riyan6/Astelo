@@ -60,6 +60,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 	limit := int64(65536)
 	if !admin {
 		limit = 1 << 20
+	} else if path == "lines" || strings.HasPrefix(path, "lines/") && r.Method == "PUT" {
+		limit = 128 << 10
 	} else if path == "restore" || path == "restore/validate" || path == "exits/import" {
 		limit = 5 << 20
 	}

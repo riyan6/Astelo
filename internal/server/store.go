@@ -96,7 +96,12 @@ func Open(file string) (*Server, error) {
 		case 3:
 			t.exec(migrations.LocalServices)
 			fallthrough
+		case 4:
+			t.exec(migrations.MultiEntry)
+			fallthrough
 		case migrations.Version:
+			t.exec("select entry_host,entry_port,listen_port,type from line_mappings limit 0")
+			t.exec("select panel_enrolled from agents limit 0")
 			t.exec("select local_line_uid from exits limit 0")
 			t.exec("select local_services from agents limit 0")
 			t.exec("select entry_host,entry_port,listen_port from lines limit 0")

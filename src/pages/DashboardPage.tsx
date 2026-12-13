@@ -13,7 +13,7 @@ import {
   ArrowUpRightIcon,
 } from "lucide-react"
 import { Link } from "react-router-dom"
-import { agentError, eligible, endpoint, ingress, localAgentHint, proxyProtocolLabel, useNetwork } from "@/lib/network"
+import { agentError, eligible, endpoint, ingress, lineAt, mappingAt, localAgentHint, proxyProtocolLabel, useNetwork } from "@/lib/network"
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
@@ -485,7 +485,7 @@ export function DashboardPage() {
                         </Link>
                       )
                     }
-                    const protocol = proxyProtocolLabel(line.type)
+                    const protocol = proxyProtocolLabel(lineAt(line, rule.port).type)
                     return (
                       <button
                         key={rule.id}
@@ -528,7 +528,7 @@ export function DashboardPage() {
                           {line.name}
                           <small>{rule.address}</small>
                           <small className="compact-port">
-                            :{line.listenPort === rule.port ? line.entryPort : rule.port}
+                            :{mappingAt(line, rule.port)?.entryPort ?? rule.port}
                           </small>
                           {rule.status && <small className="topology-note">{rule.status}</small>}
                         </span>
@@ -623,7 +623,7 @@ export function DashboardPage() {
                 : destination !== null
                   ? `${exits[destination].name} · 选择同类型入口，换址将断开当前连接`
                   : sources.some((s) => s.rule)
-                    ? sources.some(({ line, rule }) => rule && !proxyProtocolLabel(line.type))
+                    ? sources.some(({ line, rule }) => rule && !proxyProtocolLabel(lineAt(line, rule.port).type))
                       ? "未分类的线路请先补齐线路类型，现有转发不受影响"
                       : "点击入口线路，再选择同类型落地节点"
                     : "点击入口线路配置转发规则"}

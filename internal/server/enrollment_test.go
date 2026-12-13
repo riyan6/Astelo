@@ -30,13 +30,23 @@ func installationCode(t *testing.T, command string) string {
 }
 
 func TestEnrollment(t *testing.T) {
+	t.Run("single", func(t *testing.T) { testEnrollment(t, false) })
+	t.Run("multiple", func(t *testing.T) { testEnrollment(t, true) })
+}
+
+func testEnrollment(t *testing.T, multi bool) {
 	releaseFixture(t)
 	s := database(t)
 	if err := s.Admin("admin@example.org", "local-only-pass", false); err != nil {
 		t.Fatal(err)
 	}
 	verify(t, s, "", func(x tx) {
-		x.mutate("POST", "lines", []byte(`{"id":"L","name":"test'; untrusted","region":"日本","type":"VLESS","host":"vps.example","entryHost":"external.example","entryPort":35896,"listenPort":18986}`))
+		line := M{"id": "L", "name": "test'; untrusted", "region": "日本", "type": "VLESS", "host": "vps.example", "entryHost": "external.example", "entryPort": 35896, "listenPort": 18986}
+		if multi {
+			line["entryPort"], line["listenPort"] = 443, 443
+			line["additionalMappings"] = []M{{"entryHost": "external.example", "entryPort": 18443, "listenPort": 8443, "type": "Shadowsocks"}}
+		}
+		x.mutate("POST", "lines", encode(line))
 		x.mutate("POST", "lines", []byte(`{"id":"M","name":"direct","region":"日本","type":"VLESS","host":"other.example"}`))
 	})
 	h := s.Handler()
@@ -86,7 +96,11 @@ func TestEnrollment(t *testing.T) {
 	const exchange = "/agent/v1/enroll"
 	call(exchange, "{}", "", "Bearer "+old, "", "", 401)
 	plan := call(exchange+"/plan", "{}", "", "Bearer "+code, "", "", 200)
-	if fmt.Sprint(plan["ports"]) != "[18986]" || fmt.Sprint(plan["denyHosts"]) != "[external.example other.example panel.example vps.example]" || plan["token"] != nil {
+	want := "[18986]"
+	if multi {
+		want = "[443 8443]"
+	}
+	if fmt.Sprint(plan["ports"]) != want || fmt.Sprint(plan["denyHosts"]) != "[external.example other.example panel.example vps.example]" || plan["token"] != nil {
 		t.Fatal("wrong plan")
 	}
 	call(exchange, `{"lineId":"M"}`, "", "Bearer "+code, "", "", 400)
@@ -122,7 +136,8 @@ func TestEnrollment(t *testing.T) {
 		if n != 0 || x.scan("select 1 from audit where instr(detail,?) or instr(detail,?)", []any{code, data["token"]}, new(int)) {
 			t.Fatal("credential persisted in cache or logs")
 		}
-		if !x.network()["lineStates"].([]M)[0]["agentBound"].(bool) {
+		state := x.network()["lineStates"].([]M)[0]
+		if !state["agentBound"].(bool) || !state["panelEnrolled"].(bool) {
 			t.Fatal("binding missing from UI")
 		}
 	})

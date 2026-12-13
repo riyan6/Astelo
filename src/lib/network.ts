@@ -46,7 +46,14 @@ type Asset = {
   remark: string
   expires: string
 }
+export type EntryMapping = {
+  entryHost: string
+  entryPort: number
+  listenPort: number
+  type: string
+}
 export type Line = Asset & {
+  additionalMappings?: EntryMapping[]
   type: string
   agent: string
   entryHost?: string
@@ -54,10 +61,26 @@ export type Line = Asset & {
   listenPort?: number
 }
 
+// 面板按列表展示；第一组沿用原字段，旧线路无需重新录入或换绑。
+export function mappings(line?: Line): EntryMapping[] {
+  if (!line?.listenPort || !line.entryHost || !line.entryPort) return []
+  const { entryHost, entryPort, listenPort, type } = line
+  return [{ entryHost, entryPort, listenPort, type }, ...(line.additionalMappings ?? [])]
+}
+
+export function mappingAt(line: Line | undefined, port: number) {
+  return mappings(line).find((m) => m.listenPort === port)
+}
+
+export function lineAt(line: Line, port: number) {
+  const mapping = mappingAt(line, port)
+  return mapping ? { ...line, type: mapping.type } : line
+}
+
 // 只有对应的监听端口才显示映射，不能把旧的 Agent 回执误报成新入口。
 export function ingress(line: Line, port?: number) {
-  if (line.entryHost && line.entryPort && (!port || line.listenPort === port))
-    return endpoint(line.entryHost, line.entryPort)
+  const mapping = mappingAt(line, port ?? line.listenPort ?? 0)
+  if (mapping) return endpoint(mapping.entryHost, mapping.entryPort)
   return port ? endpoint(line.host, port) : line.host
 }
 
@@ -100,6 +123,8 @@ export type LineState = {
   issues: number[] | null
   retirementPending: boolean
   agentBound: boolean
+  panelEnrolled?: boolean
+  fixedSync?: boolean
   lastSeen: number | null
 }
 type Network = {
@@ -255,7 +280,7 @@ export function localPortConflict(exits: ExitNode[], lineId: string, port: numbe
 }
 
 export function eligible(r: ForwardRule, x: ExitNode, line: Line | undefined) {
-  return line?.id === r.lineId && r.compatGroup === x.compatGroup && selectable(line, x)
+  return line?.id === r.lineId && r.compatGroup === x.compatGroup && selectable(lineAt(line, r.port), x)
 }
 
 function exitPayload(x: ExitNode) {
@@ -264,6 +289,9 @@ function exitPayload(x: ExitNode) {
 }
 
 export function agentError(code: string) {
+  if (code === "LISTEN_DENIED") return "Agent 当前不支持此监听端口，请检查版本和本机端口配置。"
+  if (code === "LOW_PORT_REQUIRED") return "新增低端口需要在原机更新服务权限。原有转发仍保留。"
+  if (code === "PORT_IN_USE") return "监听端口已被占用或无法绑定，原有转发仍保留。"
   if (code === "LOCAL_ADDRESS_DENIED")
     return "本机落地校验失败，请检查网卡公网地址、域名解析、端口冲突及管理端隔离。"
   if (code === "LOCAL_SERVICE_UNREACHABLE")
@@ -345,7 +373,7 @@ export function useNetwork() {
       return write(
         editing ? "lines/" + id : "lines",
         editing ? "PUT" : "POST",
-        { id, name, host, type, region, provider, remark, expires, entryHost, entryPort, listenPort },
+        { id, name, host, type, region, provider, remark, expires, entryHost, entryPort, listenPort, additionalMappings: l.additionalMappings ?? [] },
         rev,
       )
     },
@@ -366,7 +394,7 @@ export function useNetwork() {
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
     switchExit: (rule: ForwardRule, x: ExitNode, rev: number) => {
       const line = n.lines.find((l) => l.id === rule.lineId)
-      if (pendingLocal(line, x, rule.compatGroup)) throw Error(localAgentHint)
+      if (pendingLocal(line && lineAt(line, rule.port), x, rule.compatGroup)) throw Error(localAgentHint)
       if (!eligible(rule, x, line))
         throw Error("请选择线路类型相同、兼容分组一致的 TCP 落地")
       return write(

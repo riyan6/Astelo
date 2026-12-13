@@ -40,7 +40,8 @@ func checkPair(line, exit string, allowUnclassified bool) {
 
 // 逐端补录旧分类时允许对端尚未填写；更换实际转发地址时不能借此绕过匹配。
 func (t tx) checkActivePairs(lineID, exitID string, strict bool) {
-	t.each(`select l.type,x.ip_type from rules r join lines l on l.id=r.line_id
+	t.each(`select coalesce(m.type,l.type),x.ip_type from rules r join lines l on l.id=r.line_id
+        left join additional_mappings m on m.line_id=r.line_id and m.listen_port=r.port
 		join exits x on x.id=r.exit_id where r.enabled and (l.id=? or x.id=?)`,
 		[]any{lineID, exitID}, func(row *sql.Rows) {
 			var line, exit string

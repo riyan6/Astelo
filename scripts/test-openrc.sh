@@ -8,7 +8,7 @@ RUN apk add --no-cache openrc bash ca-certificates curl jq tar gzip coreutils ip
     printf 'rc_sys="docker"\nrc_cgroup_mode="none"\nrc_logger="NO"\n' >>/etc/rc.conf
 IMAGE
 )
-  for port in 10001 981; do
+  for port in 10001 443; do
     docker run --rm --init --network none --cap-add SYS_PTRACE \
       -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" \
       -v "$PWD/internal/server/alpine-bootstrap.sh:/bootstrap:ro" "$image" bash /test guest "$port"
@@ -88,11 +88,17 @@ def req(path,body=None):
 headers["X-CSRF-Token"]=req("auth/login",dict(email="admin@example.com",password=Path("/root/password").read_text().strip()))["csrfToken"]
 def write(path,b):
     headers["If-Match"]='"%s"'%req("network")["revision"]
-    headers["Idempotency-Key"]="ci-openrc-"+path.split('/')[0]
+    headers["Idempotency-Key"]="ci-openrc-"+path.split('/')[0]+"-"+b.get("id","cmd")
     return req(path,b)
-write("lines",dict(id="L1",name="Alpine",type="VLESS",host="entry.example",region="日本"))
+line=dict(id="L1",name="Alpine",type="VLESS",host="entry.example",region="日本")
+if int(sys.argv[1])==443:
+    line.update(entryHost="entry.example",entryPort=443,listenPort=443,
+                additionalMappings=[dict(entryHost="entry.example",entryPort=28443,listenPort=8443,type="Vless")])
+write("lines",line)
 write("exits",dict(id="X1",name="Exit",ipType="VLESS",host="exit.example",port=443,protocol="TCP",compatGroup="a",region="日本"))
 write("rules",dict(id="R1",lineId="L1",exitId="X1",port=int(sys.argv[1]),enabled=True,compatGroup="a"))
+if int(sys.argv[1])==443:
+    write("rules",dict(id="R2",lineId="L1",exitId="X1",port=8443,enabled=True,compatGroup="a"))
 cmd=write("lines/L1/enrollment",{"action":""})["command"]
 ticket=re.search(r"'([A-Za-z0-9_-]{43})'",cmd).group(1)
 sha=hashlib.sha256(Path("/release/install.sh").read_bytes()).hexdigest()
@@ -129,6 +135,11 @@ check() {
      $(id -u astelo-agent) != 0 && $(awk '/^CapEff:/{print $2}' "/proc/$agent_pid/status") == "$mask" &&
      $(awk '/^NoNewPrivs:/{print $2}' "/proc/$agent_pid/status") == 1 ]]
   ss -H -ltnp "sport = :$port" | grep -F "pid=$agent_pid," >/dev/null
+  if ((port==443)); then
+    jq -e '.allowedPorts==[[443,443],[8443,8443]]' "$cfg" >/dev/null
+    ss -H -ltnp 'sport = :8443' | grep -F "pid=$agent_pid," >/dev/null
+    test -z "$(ss -H -ltn 'sport = :28443')"
+  fi
   sha256sum -c /root/unchanged
   grep -q 'initial sync ready$' /run/astelo-agent/current.log
 }

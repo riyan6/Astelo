@@ -5,6 +5,7 @@ import {
   eligible,
   endpoint,
   ingress,
+  lineAt,
   localAgentHint,
   pendingLocal,
   proxyProtocolLabel,
@@ -26,7 +27,7 @@ import {
 
 export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched?: () => void }) {
   const { lines, exits, switchExit, revision, busy, lineStates } = useNetwork()
-  const line = lines.find((item) => item.id === rule.lineId)!
+  const line = lineAt(lines.find((item) => item.id === rule.lineId)!, rule.port)
   const protocol = proxyProtocolLabel(line.type)
   const [rev, setRev] = useState(revision)
   const applied = lineStates

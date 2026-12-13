@@ -137,7 +137,7 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 			require(v.Code == "", "无效进度")
 			mark(v, "applying")
 		} else {
-			require(slices.Contains([]string{"PORT_IN_USE", "LISTEN_DENIED", "TARGET_DENIED", "LOCAL_ADDRESS_DENIED", "LOCAL_SERVICE_UNREACHABLE", "STATE_WRITE_FAILED", "INVALID_SNAPSHOT"}, v.Code), "错误码无效")
+			require(slices.Contains([]string{"PORT_IN_USE", "LISTEN_DENIED", "LOW_PORT_REQUIRED", "TARGET_DENIED", "LOCAL_ADDRESS_DENIED", "LOCAL_SERVICE_UNREACHABLE", "STATE_WRITE_FAILED", "INVALID_SNAPSHOT"}, v.Code), "错误码无效")
 			mark(v, "failed")
 			failed = &v.Rev
 			t.exec("update agents set failed_rev=?,error_code=? where line_uid=?", v.Rev, v.Code, uid)
@@ -157,6 +157,7 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 			}
 		}
 	}
+	t.proveFixed(&reply, a.Version)
 	if measure {
 		t.scan("select catalog_rev from config_meta", nil, &reply.Catalog)
 		t.scan("select job_id from refresh_lines join refresh_jobs on id=job_id where line_uid=? and state='pending' and expires_at>?", []any{uid, now()}, &reply.Job)

@@ -64,7 +64,11 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 		fail(409, "DRAIN_REQUIRED", "原入口尚未确认下线，不能重新绑定")
 	}
 	if fixed != 0 {
-		p.Ports = []int{fixed}
+		t.each("select listen_port from line_mappings where id=? order by listen_port", []any{line}, func(r *sql.Rows) {
+			var port int
+			check(r.Scan(&port))
+			p.Ports = append(p.Ports, port)
+		})
 	} else {
 		t.each("select port from rules where line_id=? order by port", []any{line}, func(r *sql.Rows) {
 			var port int
@@ -82,7 +86,7 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 		require(manual == 0, "请使用线路已配置的监听端口")
 	}
 	p.DenyHosts = []string{protocol.Host(u.Hostname())}
-	t.each("select host from lines union select entry_host from lines where entry_host<>''", nil, func(r *sql.Rows) {
+	t.each("select host from lines union select entry_host from line_mappings", nil, func(r *sql.Rows) {
 		var host string
 		check(r.Scan(&host))
 		require(protocol.Host(host) == host && host != "", "请先核对线路地址")
@@ -165,6 +169,7 @@ func (t tx) redeem(auth string, b []byte, commit bool) any {
 		return p
 	}
 	out := t.issueBinding(line, p.UID, desired)
+	t.exec("update agents set panel_enrolled=1 where line_uid=?", p.UID)
 	out["serverUrl"] = p.ServerURL
 	out["publicKey"] = p.PublicKey
 	t.actor = "enrollment"

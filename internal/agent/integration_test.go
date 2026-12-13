@@ -22,7 +22,9 @@ import (
 	"time"
 )
 
-func TestEndToEnd(t *testing.T) {
+func TestEndToEnd(t *testing.T)      { testEndToEnd(t, false) }
+func TestFixedEndToEnd(t *testing.T) { testEndToEnd(t, true) }
+func testEndToEnd(t *testing.T, fixed bool) {
 	dir := t.TempDir()
 	if err := os.Chmod(dir, 0700); err != nil {
 		t.Fatal(err)
@@ -115,6 +117,14 @@ func TestEndToEnd(t *testing.T) {
 	call("GET", "network", nil, 200)
 	binding, e := s.Binding("issue", "L")
 	must(e)
+	if fixed {
+		version := protocol.BuildVersion
+		t.Cleanup(func() { protocol.BuildVersion = version })
+		protocol.BuildVersion = "v0.1.0-beta.11"
+		// 用同一个标准面板绑定；安装兑换、旧库识别由 server 测试另验。
+		_, e = s.DB.Exec("update agents set panel_enrolled=1 where line_uid=?", binding["lineUid"])
+		must(e)
+	}
 	token := filepath.Join(dir, "token")
 	must(os.WriteFile(token, []byte(binding["token"].(string)), 0600))
 	cfg := Config{ServerURL: ts.URL, TokenFile: token, StateDir: dir, Line: binding["lineUid"].(string), Binding: binding["bindingId"].(string), Listen: "127.0.0.1", PublicKey: base64.RawStdEncoding.EncodeToString(pub), Ports: [][2]int{{1024, 65535}}}
@@ -132,8 +142,18 @@ func TestEndToEnd(t *testing.T) {
 	}
 	p, q := listen(), listen()
 	p.Close()
-	q.Close()
+	line := server.M{"id": "L", "name": "入口", "region": "日本", "type": "VLESS", "host": "entry.example", "entryHost": "iepl.example", "entryPort": 443, "listenPort": port(p)}
+	if fixed {
+		cfg.Ports = [][2]int{{port(p), port(p)}}
+		cfg.ManagedMappings = &fixed
+		call("PUT", "lines/L", line, 200)
+	} else {
+		q.Close()
+	}
 	for i, l := range []*net.TCPListener{p, q} {
+		if fixed && i == 1 {
+			break
+		}
 		call("POST", "rules", server.M{"id": fmt.Sprint(i), "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "compatGroup": "g"}, 202)
 	}
 	stop := start()
@@ -166,7 +186,32 @@ func TestEndToEnd(t *testing.T) {
 			t.Fatal(v)
 		}
 	}
-	c1, c2 := dial(p), dial(q)
+	c1 := dial(p)
+	if fixed {
+		echo(c1, "A")
+		line["additionalMappings"] = []server.M{{"entryHost": "iepl.example", "entryPort": 8443, "listenPort": port(q), "type": "Vless"}}
+		call("PUT", "lines/L", line, 200)
+		call("POST", "rules", server.M{"id": "1", "lineId": "L", "exitId": "A", "port": port(q), "enabled": true, "compatGroup": "g"}, 202)
+		// 先占住新增端口，整版拒绝时原长连接必须继续工作。
+		for i := 0; ; i++ {
+			st := call("GET", "network", nil, 200)["lineStates"].([]any)[0].(map[string]any)
+			if st["sync"] == "failed" {
+				if st["errorCode"] != "PORT_IN_USE" {
+					t.Fatal(st)
+				}
+				echo(c1, "A")
+				q.Close()
+				call("POST", "lines/L/retry", server.M{"failedRev": st["failedRev"]}, 202)
+				break
+			}
+			if i > 100 {
+				t.Fatal("expected occupied listener")
+			}
+			time.Sleep(100 * time.Millisecond)
+		}
+		wait()
+	}
+	c2 := dial(q)
 	echo(c1, "A")
 	echo(c2, "A")
 	call("POST", "rules/0/switch", server.M{"exitId": "C"}, 422)
@@ -203,7 +248,7 @@ func TestEndToEnd(t *testing.T) {
 	if call("GET", "latency/matrix", nil, 200)["items"].([]any)[0].(map[string]any)["status"] != "ok" {
 		t.Fatal("no measurement")
 	}
-	if os.Getenv("ASTRAL_BROWSER_TEST") == "1" {
+	if !fixed && os.Getenv("ASTRAL_BROWSER_TEST") == "1" {
 		t.Log("isolated fixture", ts.URL, port(p), port(q))
 		time.Sleep(8 * time.Minute)
 	}
@@ -239,5 +284,8 @@ func TestEndToEnd(t *testing.T) {
 	must(e)
 	echo(c4, "A")
 	c4.Close()
+	if fixed {
+		echo(dial(q), "A")
+	}
 	stop()
 }

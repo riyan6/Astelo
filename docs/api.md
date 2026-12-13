@@ -47,7 +47,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 ### 首次安装
 
-管理端 POST /lines/{id}/enrollment 需要同源、管理会话、X-CSRF-Token 和 If-Match。请求体为 `{}`；仅在直连线路没有转发时传 `{"listenPort":18986}` 来指定需要允许的单个监听端口。固定映射使用 listenPort；有规则的直连线路授权已有规则逐个登记的端口，不扩大为连续范围。命令只用于首次安装，不会覆盖在线、离线或已签发尚未连接的绑定，也不会绕过待退役检查。
+管理端 POST /lines/{id}/enrollment 需要同源、管理会话、X-CSRF-Token 和 If-Match。请求体为 `{}`；仅在直连线路没有转发时传 `{"listenPort":18986}` 来指定需要允许的单个监听端口。固定映射使用所有组的 listenPort；有规则的直连线路授权已有规则逐个登记的端口，不扩大为连续范围。命令只用于首次安装，不会覆盖在线、离线或已签发尚未连接的绑定，也不会绕过待退役检查。
 
 成功返回 command、expiresAt（Unix 毫秒）、ports。响应不进入幂等缓存，不能自动重试；重新生成会废弃本线路的上一条命令。命令包含 10 分钟有效的单次票据，请勿截图、分享或写入日志。安装计划或配置版本变化后请重新复制。GET /network 的 lineStates[].agentBound 表示是否已有绑定，不能只根据是否有心跳判断。
 
@@ -59,7 +59,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 {"id":"L","name":"专线","type":"VLESS","region":"日本","host":"vps.example","entryHost":"iepl.example","entryPort":35896,"listenPort":18986}
 ```
 
-客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地仅提交新的 exitId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。固定映射只允许一条规则，停用也保留端口。PUT 线路是完整替换，去掉这三个字段即回到直连，不会改已有监听。备份保留这些可选字段，旧备份按直连恢复。
+客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地仅提交新的 exitId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。每组监听端口允许一条规则，停用也保留端口。可追加 `"additionalMappings":[{"entryHost":"iepl.example","entryPort":8443,"listenPort":8443,"type":"Shadowsocks"}]`，每条线路最多 256 组（含首组）。PUT 是完整替换，有追加映射时必须带上数组；传 [] 清空追加项，再去掉首组三个字段可改直连。不可移除仍被规则引用的映射。业务备份 v2 保留追加项，没有新字段的旧备份仍可恢复。
 
 - 422 LISTEN_PORT_MISMATCH：规则与固定监听端口不一致。
 - 409 LISTENER_CONFLICT：入口或监听位置重复；需要切换时应操作已有规则。

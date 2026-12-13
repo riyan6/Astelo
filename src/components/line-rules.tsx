@@ -2,7 +2,7 @@ import { useState, type FormEvent } from "react"
 import { CheckIcon, SearchIcon } from "lucide-react"
 import { toast } from "sonner"
 import { latency, latencyText, useSampleTime } from "@/lib/latency"
-import { eligible, endpoint, ingress, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule, type Line } from "@/lib/network"
+import { eligible, endpoint, ingress, lineAt, mappings, localPortConflict, newId, localAgentHint, pendingLocal, proxyProtocolLabel, selectable, useNetwork, type ForwardRule, type Line } from "@/lib/network"
 import { LineStatus } from "./line-status"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
@@ -14,17 +14,22 @@ export function LineRules({ line, onClose }: { line: Line; onClose: () => void }
   const { rules, exits, busy } = useNetwork()
   const [selected, setSelected] = useState("")
   const choices = rules.filter((r) => r.lineId === line.id).sort((a, b) => a.port - b.port)
-  const rule = selected ? choices.find((r) => r.id === selected) : choices[0]
+  const entries = mappings(line)
+  const idle = entries.filter((m) => !choices.some((r) => r.port === m.listenPort))
+  const selectedPort = selected.startsWith("new:") ? Number(selected.slice(4)) : 0
+  const adding = idle.find((m) => m.listenPort === selectedPort) ?? (!choices.length ? idle[0] : undefined)
+  const rule = selectedPort ? choices.find((r) => r.port === selectedPort) :
+    selected ? choices.find((r) => r.id === selected) : choices[0]
 
   return (
     <Sheet open onOpenChange={(open) => { if (!open) onClose() }}>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader className="shrink-0 border-b pr-11">
           <SheetTitle className="break-all">{line.name} · 线路规则</SheetTitle>
-          <SheetDescription className="break-all">{line.id} · {ingress(line)}</SheetDescription>
+          <SheetDescription className="break-all">{line.id} · {entries.length > 1 ? entries.length + " 组映射 · 共用 1 个 Agent" : ingress(line)}</SheetDescription>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {choices.length > 0 ? (
+          {choices.length > 0 || entries.length > 0 ? (
             <>
               <div className="grid gap-1 p-3">
                 {choices.map((r) => {
@@ -39,17 +44,30 @@ export function LineRules({ line, onClose }: { line: Line; onClose: () => void }
                       onClick={() => setSelected(r.id)}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-medium">:{r.port} → {exit?.name ?? r.exitId}</span>
+                        <span className="block truncate font-medium">{ingress(line, r.port)} → {exit?.name ?? r.exitId}</span>
                         <span className="block truncate text-xs text-muted-foreground">
-                          {exit && endpoint(exit.host, exit.port)}{r.remark && " · " + r.remark}
+                          监听 :{r.port} · {proxyProtocolLabel(lineAt(line, r.port).type)} · {exit && endpoint(exit.host, exit.port)}{r.remark && " · " + r.remark}
                         </span>
                       </span>
                       <span className="max-w-[40%] break-all text-right"><LineStatus rule={r} /></span>
                     </button>
                   )
                 })}
+                {idle.map((m) => (
+                  <button key={m.listenPort} type="button" disabled={busy}
+                    aria-pressed={adding?.listenPort === m.listenPort}
+                    className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-dashed px-3 py-2 text-left hover:bg-muted aria-pressed:bg-muted/60"
+                    onClick={() => setSelected("new:" + m.listenPort)}>
+                    <span className="min-w-0">
+                      <span className="block truncate font-medium">{ingress(line, m.listenPort)}</span>
+                      <span className="text-xs text-muted-foreground">监听 :{m.listenPort} · {proxyProtocolLabel(m.type)}</span>
+                    </span>
+                    <span className="shrink-0 text-xs">配置转发</span>
+                  </button>
+                ))}
               </div>
-              {rule ? (
+              {adding ? <FirstRule key={adding.listenPort} line={{ ...line, ...adding }}
+                onCreated={() => setSelected("new:" + adding.listenPort)} /> : rule ? (
                 <LineDestinations line={line} rule={rule} key={rule.id} />
               ) : (
                 <p role="status" className="p-4 text-muted-foreground">原规则已移除，请重新选择。</p>
@@ -69,9 +87,9 @@ function LineDestinations({ line, rule }: { line: Line; rule: ForwardRule }) {
   const [query, setQuery] = useState("")
   const matrix = useSampleTime()
   const applied = lineStates.find((s) => s.lineId === line.id)?.appliedListeners?.find((r) => r.ruleId === rule.id)
-  const protocol = proxyProtocolLabel(line.type)
+  const protocol = proxyProtocolLabel(lineAt(line,rule.port).type)
   const matches = exits.filter((x) => eligible(rule, x, line))
-  const pending = exits.some((x) => pendingLocal(line, x, rule.compatGroup))
+  const pending = exits.some((x) => pendingLocal(lineAt(line, rule.port), x, rule.compatGroup))
   const currentAllowed = matches.some((x) => x.id === rule.exitId)
   const term = query.trim().toLowerCase()
   const shown = matches.filter((x) =>
@@ -137,7 +155,7 @@ function LineDestinations({ line, rule }: { line: Line; rule: ForwardRule }) {
 }
 
 // 尚无规则时也留在本线路。首条规则的分组来自所选 TCP 落地，而非随意填写。
-function FirstRule({ line }: { line: Line }) {
+function FirstRule({ line, onCreated }: { line: Line; onCreated?: () => void }) {
   const { exits, busy, revision, saveRule, storageError } = useNetwork()
   const [rev] = useState(revision)
   const [port, setPort] = useState("")
@@ -156,13 +174,14 @@ function FirstRule({ line }: { line: Line }) {
         id: newId(), lineId: line.id, port: line.listenPort || Number(port), exitId: exit.id,
         enabled: true, compatGroup: exit.compatGroup, remark: "",
       }, rev, false)
+      onCreated?.()
     } catch (e) {
       setError(e instanceof Error ? e.message : "创建失败")
     }
   }
   return (
     <form className="grid gap-3 p-4" onSubmit={create}>
-      <h3 className="font-medium">新增首条转发</h3>
+      <h3 className="font-medium">{line.listenPort ? "配置转发 · " + protocol : "新增首条转发"}</h3>
       <Label htmlFor="first-listener">监听端口</Label>
       <Input id="first-listener" required type="number" min={1} max={65535} readOnly={!!line.listenPort}
         value={line.listenPort || port} onChange={(e) => setPort(e.target.value)} />

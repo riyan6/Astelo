@@ -139,6 +139,13 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 	}
 	return missing, nil
 }
+
+// 程序运行期间允许按固定映射增加精确监听；本机落地和测速都不能再拨回这些端口。
+func (e *Engine) Listening(n int) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	return e.ports[n] != nil
+}
 func (e *Engine) Issues(routes []protocol.Route) []int {
 	e.mu.Lock()
 	defer e.mu.Unlock()

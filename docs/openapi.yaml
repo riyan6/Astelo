@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.10
+  version: 0.1.0-beta.11
 servers:
 - url: "/api/v1"
 security:
@@ -1028,6 +1028,19 @@ components:
           minimum: 1
           maximum: 65535
           description: 对应 VPS 的固定监听端口，须与该线路规则的 port 一致
+        additionalMappings:
+          description: 首组之外的固定入口。已有追加项时 PUT 必传，清空请传空数组。
+          type: array
+          maxItems: 255
+          items:
+            type: object
+            additionalProperties: false
+            required: [entryHost, entryPort, listenPort, type]
+            properties:
+              entryHost: {type: string}
+              entryPort: {type: integer, minimum: 1, maximum: 65535}
+              listenPort: {type: integer, minimum: 1, maximum: 65535}
+              type: {type: string, enum: [Shadowsocks, VLESS, Vless]}
         region:
           type: string
         provider:
@@ -1107,7 +1120,7 @@ components:
         compatGroup:
           type: string
         port:
-          description: Agent 监听端口。固定映射线路必须与 listenPort 一致。
+          description: Agent 监听端口。固定映射线路须匹配其中一组的 listenPort。
           type: integer
           minimum: 1
           maximum: 65535
@@ -1275,6 +1288,12 @@ components:
         agentBound:
           type: boolean
           description: 是否已签发 Agent 绑定，独立于在线状态
+        panelEnrolled:
+          type: boolean
+          description: 当前绑定是否由面板安装
+        fixedSync:
+          type: boolean
+          description: 当前面板绑定上报的版本是否支持固定映射签名；仍需通过 Agent 本地策略
         lineId:
           type: string
         runtime:

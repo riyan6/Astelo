@@ -54,3 +54,9 @@ POST /agent/v1/sync 的首次请求如下。seq 必须为正且高于此前接�
 开启测量后，每个 Agent 按主控时间每分钟对目录中的 TCP 落地测量一轮，非仅当前转发目标。前 10 秒内首次符合条件的同步触发，整轮预算 50 秒，不补跑错过的分钟。手动刷新独立于周期历史；24 小时曲线按 15 分钟聚合，不是每 15 分钟测一次。
 
 GET /agent/v1/targets 返回 catalogRev 与 targets，使用 targetPort。POST /agent/v1/samples 使用 bindingId、catalogRev、minute、jobId、items。周期 jobId 为空字符串。每个样本包含 exitUid、endpointRev、measuredAt、status、delayUs。服务端拒绝错误版本、超窗、重复目标和错误状态，周期按分钟首次有效值保存。手动按任务与线路去重。目录变化取消待执行任务。暂停测量不影响实际转发。
+
+## 固定入口多端口（beta.11）
+
+仅对支持该字段的面板绑定 Agent，主控确认快照属于该绑定、线路为固定模式且全部启用监听均有登记后，返回可选 fixedProof。它是对线路 UID、绑定 ID 和快照 SHA-256 的独立域 Ed25519 签名（见 protocol.FixedMessage）。旧版同步不带此字段。该签名不替代逐个落地的签名和既有本机地址、端口校验。
+
+标准入口只接受签名快照中的实际高端口，不修改本机静态范围或操作系统权限。低端口仍需本地明确允许。使用动态端口的已应用快照连同证明持久化，离线恢复时重新校验。任一端口申请失败不提交新快照，保留此前成功的转发。

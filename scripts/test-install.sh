@@ -99,6 +99,12 @@ elif phase == "legacy":
                     "entryHost":"external.example","entryPort":34403,"listenPort":981})
     write("rules", {"id":"Low","lineId":"L2","exitId":new,"port":981,
                     "enabled":True,"compatGroup":"test"})
+elif phase == "hot":
+    write("lines/L2", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"low.example",
+                       "entryHost":"external.example","entryPort":34403,"listenPort":981,
+                       "additionalMappings":[{"entryHost":"external.example","entryPort":34404,"listenPort":8443,"type":"Vless"}]}, "PUT")
+    write("rules", {"id":"Second","lineId":"L2","exitId":new,"port":8443,
+                    "enabled":True,"compatGroup":"test"})
 elif phase == "maintenance":
     import hashlib
     config=json.loads(pathlib.Path("/etc/astelo-agent/config.json").read_text())
@@ -320,6 +326,12 @@ echo 'Verified beta.9 systemd Agent upgrade with unchanged identity'
 systemctl start astelo-agent
 check_agent 0000000000000400
 wait_port 981 "$agent_pid"
+exercise hot 4
+wait_port 8443 "$agent_pid"
+wait_port 981 "$agent_pid"
+test -z "$(ss -H -ltn 'sport = :34404')"
+sha256sum -c /root/ci-v9.sha256
+echo 'Verified second fixed listener in same process with unchanged local policy'
 exercise maintenance 4
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 if bash upgrade-agent.sh uninstall "$(printf '%064d' 0)"; then exit 1; fi

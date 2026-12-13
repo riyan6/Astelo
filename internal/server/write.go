@@ -164,9 +164,12 @@ func (t tx) mutate(method, path string, b []byte) M {
 				t.reserved(func(line, h string, r protocol.Route) bool { return strings.EqualFold(line, id) || h == l.Host })
 			}
 			t.exec("update lines set name=?,region=?,provider=?,host=?,type=?,expires=?,remark=?,entry_host=?,entry_port=?,listen_port=? where id=?", l.Name, l.Region, l.Provider, l.Host, l.Type, l.Expires, l.Remark, l.EntryHost, l.EntryPort, l.ListenPort, id)
-			if proxyType(oldType) != proxyType(l.Type) || oldHost != l.Host {
-				t.checkActivePairs(id, "", oldHost != l.Host)
+			// 旧版客户端不认识附加映射，不能因编辑名称而静默丢掉它们。
+			if l.Additional == nil && t.scan("select 1 from additional_mappings where line_id=?", []any{id}, new(int)) {
+				fail(409, "MAPPINGS_REQUIRED", "该线路有多个映射，请刷新后重新编辑")
 			}
+			t.saveAdditional(l)
+			t.checkActivePairs(id, "", oldHost != l.Host)
 		}
 	case kind == "exits" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var x Exit
