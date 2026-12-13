@@ -110,7 +110,7 @@ state = network()
 assert state["panelApproval"] is True
 assert [line["id"] for line in state["lines"]] == ["L1"]
 # No forwarding rule: only confirm the real systemd credential and socket work.
-write("exits", {"id":"T1","host":"target.example","region":"test","name":"test",
+write("exits", {"id":"T1","host":"target.example","region":"日本","name":"test",
                 "port":443,"protocol":"TCP","compatGroup":"test"},state["revision"],"ci-add")
 state = network()
 target = state["exits"][0]
