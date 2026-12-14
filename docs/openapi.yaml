@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.11
+  version: 0.1.0-beta.12
 servers:
 - url: "/api/v1"
 security:
@@ -357,6 +357,141 @@ paths:
         required: true
         schema:
           type: string
+  "/profiles":
+    post:
+      summary: 新增落地协议
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Profile"
+  "/profiles/{id}":
+    put:
+      summary: 编辑落地协议
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              "$ref": "#/components/schemas/Profile"
+    delete:
+      summary: 删除落地协议
+      responses:
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Error"
+        '200':
+          description: 已处理
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+        '202':
+          description: 等待执行
+          content:
+            application/json:
+              schema:
+                "$ref": "#/components/schemas/Operation"
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: If-Match
+        in: header
+        required: true
+        schema:
+          type: string
+      - name: Idempotency-Key
+        in: header
+        required: true
+        schema:
+          type: string
   "/rules":
     post:
       summary: 新增 Rule
@@ -400,7 +535,7 @@ paths:
         content:
           application/json:
             schema:
-              "$ref": "#/components/schemas/Rule"
+              "$ref": "#/components/schemas/RuleInput"
   "/rules/{id}":
     put:
       summary: 编辑 Rule
@@ -449,7 +584,7 @@ paths:
         content:
           application/json:
             schema:
-              "$ref": "#/components/schemas/Rule"
+              "$ref": "#/components/schemas/RuleInput"
     delete:
       summary: 删除 Rule
       responses:
@@ -848,7 +983,7 @@ paths:
           type: string
   "/backup":
     get:
-      summary: 导出
+      summary: 导出（存在落地协议时返回 409 DATABASE_BACKUP_REQUIRED）
       responses:
         default:
           description: 请求失败
@@ -1035,12 +1170,12 @@ components:
           items:
             type: object
             additionalProperties: false
-            required: [entryHost, entryPort, listenPort, type]
+            required: [entryHost, entryPort, listenPort]
             properties:
               entryHost: {type: string}
               entryPort: {type: integer, minimum: 1, maximum: 65535}
               listenPort: {type: integer, minimum: 1, maximum: 65535}
-              type: {type: string, enum: [Shadowsocks, VLESS, Vless]}
+              type: {type: string, deprecated: true}
         region:
           type: string
         provider:
@@ -1051,12 +1186,34 @@ components:
           type: string
         type:
           type: string
-          description: 新增时必填线路类型，仅支持 Shadowsocks 和 Vless；旧备份保留历史值。
+          deprecated: true
       required:
       - id
       - name
       - host
       - region
+    Profile:
+      type: object
+      description: 每个 TCP 落地可有多个协议。Shadowsocks 需要 method、password；Vless 固定 REALITY Vision，需要 uuid、publicKey、sni。PUT 同协议的密码或 UUID 为空则沿用。凭据只写，不返回。
+      required: [exitId, host, port, protocol]
+      properties:
+        id: {type: string, readOnly: true}
+        exitId: {type: string}
+        name: {type: string, maxLength: 100}
+        host: {type: string}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        protocol: {type: string, enum: [Shadowsocks, Vless]}
+        method: {type: string}
+        password: {type: string, writeOnly: true}
+        uuid: {type: string, format: uuid, writeOnly: true}
+        publicKey: {type: string}
+        sni: {type: string}
+        shortId: {type: string, pattern: '^([0-9a-fA-F]{2}){0,8}$'}
+        fingerprint: {type: string}
+        spiderX: {type: string}
+        matchKey: {type: string, readOnly: true, description: 仅供候选匹配的带密钥摘要}
+        localLineId: {type: string, readOnly: true}
+        localReady: {type: boolean, readOnly: true}
     Exit:
       type: object
       properties:
@@ -1085,11 +1242,16 @@ components:
           type: string
         expires:
           type: string
+        profiles:
+          readOnly: true
+          type: array
+          items: {"$ref": "#/components/schemas/Profile"}
         ipType:
           type: string
-          description: 新增或导入时必填线路类型，取值与入口 type 相同；旧备份保留历史值。
+          deprecated: true
         compatGroup:
           type: string
+          deprecated: true
         port:
           type: integer
           minimum: 1
@@ -1106,7 +1268,7 @@ components:
       - port
       - protocol
     Rule:
-      description: 新建、变更路由或重新启用时要求两端代理协议已知且相同，落地须为同兼容组 TCP 节点。
+      description: 旧规则可不含 profileId 与 profileIds。创建或编辑时必须同时提交这些字段。
       type: object
       properties:
         id:
@@ -1119,6 +1281,16 @@ components:
           type: string
         compatGroup:
           type: string
+          deprecated: true
+        profileId:
+          type: string
+          description: 当前落地协议，必须属于 exitId 且位于 profileIds 内
+        profileIds:
+          type: array
+          uniqueItems: true
+          minItems: 1
+          maxItems: 256
+          items: {type: string}
         port:
           description: Agent 监听端口。固定映射线路须匹配其中一组的 listenPort。
           type: integer
@@ -1132,7 +1304,11 @@ components:
       - exitId
       - port
       - enabled
-      - compatGroup
+    RuleInput:
+      allOf:
+      - {"$ref": "#/components/schemas/Rule"}
+      - type: object
+        required: [profileId, profileIds]
     Backup:
       type: object
       properties:
@@ -1179,6 +1355,7 @@ components:
     Switch:
       type: object
       properties:
+        profileId: {type: string}
         exitId:
           type: string
         mode:
@@ -1189,6 +1366,7 @@ components:
           description: 仅为兼容已传 force 的客户端。实际目标切换会断开旧连接。
       required:
       - exitId
+      - profileId
     Enable:
       type: object
       properties:
@@ -1250,6 +1428,7 @@ components:
     Operation:
       type: object
       properties:
+        ids: {type: array, items: {type: string}, description: 新增协议或批量导入返回的编号}
         state:
           type: string
         revision:

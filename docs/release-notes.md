@@ -1,5 +1,5 @@
-**同一台入口 VPS，一个 Agent 管多个固定端口。** [先升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#upgrade-server)并刷新，再[在原机升级 Agent](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#upgrade-agent)一次。保留绑定和已有规则，升级重启会中断连接。
+**每个入口固定一组落地协议。** 已运行 beta.11 的入口 Agent 无需重装；[升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.12/docs/deployment.md#upgrade-server)后强制刷新页面。
 
-- 线路管理 → 编辑 → 添加端口映射，入口地址允许重复，按端口分别选择 Shadowsocks 或 Vless。点「规则」为每组配置落地，独立切换。
-- 新机一次登记所有端口；标准面板入口已运行 443 时可热加 8443。反向加 443 需要原机具备低端口权限并允许该端口，升级不静默提权。详见[多端口说明](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.11/docs/deployment.md#multi-entry)。
-- 主控 SQLite 自动升级至 v5。回退必须恢复升级前配套备份，不能直接用旧版打开新库。
+- 落地管理 → 协议：每个 TCP 落地可手动录入或粘贴多条单节点链接（逐条导入）。支持 Shadowsocks 和 Vless REALITY Vision。
+- 转发管理 → 编辑：选择入口与一个或多个匹配协议，清空可重新选择。不同服务端口可共用，首页拓扑与线路抽屉仅在已选范围切换。旧转发继续运行，不自动绑定候选；首次编辑或切换前请补录配置。
+- 管理端加密保存凭据，不发送给 Agent。含协议的库请[备份数据库与原密钥](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.12/docs/deployment.md#profiles)，不支持 JSON 导出。SQLite 自动迁移至 v6，回退必须恢复升级前配套备份。

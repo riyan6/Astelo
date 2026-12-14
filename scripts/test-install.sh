@@ -72,8 +72,15 @@ def network():
     assert response.status == 200
     return json.load(response)
 def write(path, data, method="POST"):
+    if path == "rules" and phase in ("after","low","hot"):
+        x = next(x for x in network()["exits"] if x["id"] == data["exitId"])
+        if not x.get("profiles"):
+            write("profiles", dict(exitId=x["id"],host=x["host"],port=x["port"],protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))
+            x = next(p for p in network()["exits"] if p["id"] == data["exitId"])
+        selected = x["profiles"][0]["id"]
+        data.update(profileId=selected, profileIds=[selected])
     rev = network()["revision"]
-    h = {**headers, "If-Match": f'"{rev}"', "Idempotency-Key": "ci-" + method + "-" + data["id"]}
+    h = {**headers, "If-Match": f'"{rev}"', "Idempotency-Key": "ci-" + method + "-" + data.get("id", "profile-" + data.get("exitId", ""))}
     conn.request(method, "/api/v1/" + path, json.dumps(data), h)
     response = conn.getresponse()
     assert response.status in (200, 202), (response.status, path)

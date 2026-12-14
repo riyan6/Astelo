@@ -95,6 +95,15 @@ func TestScale(t *testing.T) {
 	l.Close()
 	_, e = request("POST", "restore", server.M{"schemaVersion": 2, "lines": lines, "exits": exits, "rules": []server.M{{"id": "R", "lineId": "L0", "port": port, "enabled": true, "exitId": "E0", "compatGroup": "g"}}}, 0)
 	must(e)
+	var ids []string
+	for i := range 2 {
+		x := exits[i]
+		p, err := request("POST", "profiles", server.M{"exitId": x["id"], "host": x["host"], "port": 443, "protocol": "Shadowsocks", "method": "aes-128-gcm", "password": "fixture"}, i+1)
+		must(err)
+		ids = append(ids, p["ids"].([]any)[0].(string))
+	}
+	_, e = request("PUT", "rules/R", server.M{"id": "R", "lineId": "L0", "port": port, "enabled": true, "exitId": "E0", "profileId": ids[0], "profileIds": ids}, 3)
+	must(e)
 	binding, e := s.Binding("issue", "L0")
 	must(e)
 	token := filepath.Join(dir, "token")
@@ -129,7 +138,7 @@ func TestScale(t *testing.T) {
 		read := make(chan error, 1)
 		go func() { _, err := request("GET", "latency/history?lineId=L0&exitId=E0&range=7d", nil, -1); read <- err }()
 		start := time.Now()
-		o, err := request("POST", "rules/R/switch", server.M{"exitId": fmt.Sprint("E", 1-i%2)}, 1+i)
+		o, err := request("POST", "rules/R/switch", server.M{"exitId": fmt.Sprint("E", 1-i%2), "profileId": ids[1-i%2]}, 4+i)
 		if err != nil {
 			t.Fatalf("iteration %d: %v", i, err)
 		}

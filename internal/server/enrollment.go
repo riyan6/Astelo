@@ -78,7 +78,7 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 	}
 	if len(p.Ports) == 0 {
 		require(manual >= 1 && manual <= 65535, "请填写要允许的监听端口")
-		if t.scan("select 1 from exits where local_line_uid=? and port=?", []any{p.UID, manual}, new(int)) || t.otherMapping(line, p.Host, manual) || t.scan("select 1 from rules where line_host=? and port=?", []any{p.Host, manual}, new(int)) {
+		if t.scan("select 1 from exits where local_line_uid=? and port=?", []any{p.UID, manual}, new(int)) || t.scan("select 1 from exit_profiles where local_line_uid=? and port=?", []any{p.UID, manual}, new(int)) || t.otherMapping(line, p.Host, manual) || t.scan("select 1 from rules where line_host=? and port=?", []any{p.Host, manual}, new(int)) {
 			fail(409, "LISTENER_CONFLICT", "该监听端口已分配给其他线路")
 		}
 		p.Ports = []int{manual}

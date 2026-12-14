@@ -42,13 +42,15 @@ type Exit struct {
 	Group    string `json:"compatGroup"`
 }
 type Rule struct {
-	ID      string `json:"id"`
-	Line    string `json:"lineId"`
-	Exit    string `json:"exitId"`
-	Port    int    `json:"port"`
-	Enabled *bool  `json:"enabled"`
-	Remark  string `json:"remark"`
-	Group   string `json:"compatGroup"`
+	ProfileID  string   `json:"profileId,omitempty"`
+	ProfileIDs []string `json:"profileIds,omitempty"`
+	ID         string   `json:"id"`
+	Line       string   `json:"lineId"`
+	Exit       string   `json:"exitId"`
+	Port       int      `json:"port"`
+	Enabled    *bool    `json:"enabled"`
+	Remark     string   `json:"remark"`
+	Group      string   `json:"compatGroup"`
 }
 type Backup struct {
 	Schema int    `json:"schemaVersion"`
@@ -90,10 +92,24 @@ func (t tx) backup() Backup {
 		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group))
 		b.Rules = append(b.Rules, a)
 	})
+	byRule := map[string]*Rule{}
+	for i := range b.Rules {
+		byRule[b.Rules[i].ID] = &b.Rules[i]
+	}
+	t.each("select r.id,rp.profile_id from rule_profiles rp join rules r on r.id=rp.rule_id order by rp.rule_id,rp.position", nil, func(row *sql.Rows) {
+		var id, p string
+		check(row.Scan(&id, &p))
+		a := byRule[id]
+		if len(a.ProfileIDs) == 0 {
+			a.ProfileID = p
+		}
+		a.ProfileIDs = append(a.ProfileIDs, p)
+	})
 	return b
 }
 func (t tx) network() M {
 	b := t.backup()
+	profiles := t.profiles()
 	lines, exits, states := []any{}, []any{}, []M{}
 	for _, x := range b.Exits {
 		var rev int64
@@ -106,10 +122,11 @@ func (t tx) network() M {
 		}
 		exits = append(exits, struct {
 			Exit
-			Rev        int64  `json:"endpointRev"`
-			LocalLine  string `json:"localLineId,omitempty"`
-			LocalReady *bool  `json:"localReady,omitempty"`
-		}{x, rev, line, ready})
+			Rev        int64            `json:"endpointRev"`
+			LocalLine  string           `json:"localLineId,omitempty"`
+			LocalReady *bool            `json:"localReady,omitempty"`
+			Profiles   []profileSummary `json:"profiles,omitempty"`
+		}{x, rev, line, ready, profiles[x.ID]})
 	}
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues, agentVersion string
@@ -195,7 +212,12 @@ func publish(t tx, action, detail, retry string) M {
 		var rev int64
 		t.scan("select uid,desired_rev from lines where id=?", []any{l.ID}, &uid, &rev)
 		routes := []protocol.Route{}
-		t.each(`select r.id,r.port,r.epoch,x.uid,x.id,x.endpoint_rev,x.host,x.port,x.signature,coalesce(x.local_line_uid,'') from rules r join exits x on x.id=r.exit_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
+		t.each(`select r.id,r.port,r.epoch,
+ coalesce(p.id,x.uid),x.id,coalesce(p.endpoint_rev,x.endpoint_rev),coalesce(p.host,x.host),
+ coalesce(p.port,x.port),coalesce(p.signature,x.signature),coalesce(case when p.id is null then x.local_line_uid else p.local_line_uid end,'')
+ from rules r join exits x on x.id=r.exit_id
+ left join rule_profiles rp on rp.rule_id=r.id and rp.position=0
+ left join exit_profiles p on p.id=rp.profile_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
 			var a protocol.Route
 			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
 			routes = append(routes, a)
@@ -307,21 +329,33 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	if proto != "TCP" {
 		fail(422, "UNSUPPORTED_PROTOCOL", "仅支持 TCP")
 	}
-	if group != a.Group {
-		fail(422, "COMPAT_GROUP_MISMATCH", "落地与规则兼容分组不一致")
+	if t.scan("select 1 from exit_profiles where host=? and port=?", []any{host, a.Port}, new(int)) {
+		fail(409, "LISTENER_CONFLICT", "监听端口与落地协议端点冲突")
 	}
-	t.checkLocalRule(&a, old, action, host)
-	moving := old != nil && (old.Line != a.Line || old.Group != a.Group)
+	profiled := a.ProfileID != "" || a.ProfileIDs != nil
+	if profiled {
+		t.checkProfiles(&a, host, old, action)
+		a.Group = group
+	} else {
+		require(old == nil || old.ProfileID == "", "已有候选不可清空")
+		if group != a.Group {
+			fail(422, "COMPAT_GROUP_MISMATCH", "落地与规则兼容分组不一致")
+		}
+		t.checkLocalRule(&a, old, action, host)
+	}
+	moving := old != nil && (old.Line != a.Line || !profiled && old.Group != a.Group)
 	if moving && (*old.Enabled || *a.Enabled) {
 		fail(409, "DRAIN_REQUIRED", "请先停用并等待撤下确认")
 	}
 	// 旧库可以继续转发、改备注或撤下；任何新路由、重新启用或首次补签须明确匹配。
-	if action == restoreRule {
-		if *a.Enabled {
-			checkPair(lineType, exitType, true)
+	if !profiled {
+		if action == restoreRule {
+			if *a.Enabled {
+				checkPair(lineType, exitType, true)
+			}
+		} else if action == switchRule || old == nil || moving || old.Exit != a.Exit || old.Port != a.Port || (*a.Enabled && (!*old.Enabled || sig == "")) {
+			checkPair(lineType, exitType, false)
 		}
-	} else if action == switchRule || old == nil || moving || old.Exit != a.Exit || old.Port != a.Port || (*a.Enabled && (!*old.Enabled || sig == "")) {
-		checkPair(lineType, exitType, false)
 	}
 	t.reserved(func(line, h string, r protocol.Route) bool {
 		if strings.EqualFold(a.ID, r.Rule) {
@@ -340,10 +374,24 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 		// 切换接口和编辑表单共用此处。不同落地编号可能指向同一端点。
 		changedTarget := old.Exit != a.Exit && t.scan(`select 1 from exits a join exits b
 			on a.id=? and b.id=? where a.host<>b.host or a.port<>b.port`, []any{old.Exit, a.Exit}, new(int))
+		if profiled {
+			next, _ := t.readProfile(a.ProfileID)
+			var prev protocol.Target
+			if old.ProfileID != "" {
+				prev, _ = t.readProfile(old.ProfileID)
+			} else {
+				t.scan("select host,port from exits where id=?", []any{old.Exit}, &prev.Host, &prev.Port)
+			}
+			changedTarget = next.Host != prev.Host || next.Port != prev.Port
+		}
 		disconnect := *old.Enabled && (!*a.Enabled || old.Port != a.Port || changedTarget)
 		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, disconnect, a.ID)
 	}
 
+	if profiled {
+		t.saveProfiles(a)
+		return false
+	}
 	// 老版本中未签名的落地只在明确保存启用的规则时处理，不在升级时批量激活。
 	if *a.Enabled && sig == "" {
 		// 补签会同时激活所有引用该落地的启用规则，必须逐一校验。

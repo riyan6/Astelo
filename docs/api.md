@@ -9,7 +9,7 @@
 |POST /lines、/exits、/rules|新增完整对象，id 由调用者生成|
 |PUT 或 DELETE /lines/{id}、/exits/{id}、/rules/{id}|全量替换可写字段或删除，删除无正文|
 |POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
-|POST /rules/{id}/switch|exitId 必填。已启用规则更换目标主机或端口后断开旧会话|
+|POST /rules/{id}/switch|exitId、profileId 必填。已启用规则更换目标主机或端口后断开旧会话|
 |POST /rules/{id}/enabled|enabled 必填布尔|
 |POST /lines/{id}/enrollment|未绑定时生成一次性安装命令；已绑定时生成原机重装或卸载命令|
 |POST /lines/{id}/retry|failedRev 必须是当前失败版本，生成新版本|
@@ -34,12 +34,12 @@ X-CSRF-Token: <session-token>
 If-Match: "42"
 Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
-{"exitId":"EXIT-02"}
+{"exitId":"EXIT-02","profileId":"PROFILE-02"}
 ```
 
 仅支持强制切换，旧客户端可继续传 `mode: "force"`；显式传 `smooth` 将返回 422，防止旧客户端误断连接。编辑转发规则或修改共享落地主机、端口也会断开受影响规则的现有连接。仅更名或切换到相同主机和端口不触发断开。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
-资产共有 id、name、region、host、provider、expires、remark。线路另有 type 和可选的固定入口映射。落地另有 port、protocol、ipType、compatGroup。规则写入 id、lineId、port、exitId、enabled、remark、compatGroup。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+资产共有 id、name、region、host、provider、expires、remark。线路可选固定入口映射。落地另有 port、protocol。规则写入 id、lineId、port、exitId、enabled、remark、profileId、profileIds。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
 
 ## 复制 Agent 命令
 
@@ -59,7 +59,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 {"id":"L","name":"专线","type":"VLESS","region":"日本","host":"vps.example","entryHost":"iepl.example","entryPort":35896,"listenPort":18986}
 ```
 
-客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地仅提交新的 exitId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。每组监听端口允许一条规则，停用也保留端口。可追加 `"additionalMappings":[{"entryHost":"iepl.example","entryPort":8443,"listenPort":8443,"type":"Shadowsocks"}]`，每条线路最多 256 组（含首组）。PUT 是完整替换，有追加映射时必须带上数组；传 [] 清空追加项，再去掉首组三个字段可改直连。不可移除仍被规则引用的映射。业务备份 v2 保留追加项，没有新字段的旧备份仍可恢复。
+客户端连接 iepl.example:35896；服务商负责转到 vps.example:18986。POST /rules 仍需传 port=18986，切换落地同时提交 exitId 和 profileId，不能把外部端口当作监听端口。未新建启用规则时，仅录入线路不启动监听。每组监听端口允许一条规则，停用也保留端口。可追加 `"additionalMappings":[{"entryHost":"iepl.example","entryPort":8443,"listenPort":8443,"type":"Shadowsocks"}]`，每条线路最多 256 组（含首组）。PUT 是完整替换，有追加映射时必须带上数组；传 [] 清空追加项，再去掉首组三个字段可改直连。不可移除仍被规则引用的映射。业务备份 v2 保留追加项，没有新字段的旧备份仍可恢复。
 
 - 422 LISTEN_PORT_MISMATCH：规则与固定监听端口不一致。
 - 409 LISTENER_CONFLICT：入口或监听位置重复；需要切换时应操作已有规则。
@@ -69,17 +69,20 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 ## 落地与转发
 
-入口的 `type` 与落地的 `ipType` 都表示线路类型（代理协议），新建或批量导入仅支持 Shadowsocks 和 Vless。不区分大小写，兼容旧简称。落地的 `protocol` 仍是 TCP/UDP 传输层，不是代理协议。
+线路 type、节点 ipType 和 compatGroup 仅为旧数据兼容。落地 protocol 仍表示 TCP 或 UDP，只有 TCP 可录入协议。
 
-新建转发（含停用）、切换、改入口、监听端口或分组、重新启用和已启用线路换址均要求两端类型已知且相同，否则返回 422 `PROXY_TYPE_REQUIRED` 或 `PROXY_TYPE_MISMATCH`。旧值不自动分类；升级或向空库恢复旧备份后可保留未分类转发、改备注、停用或删除。可逐端补录，但两端均已分类的启用转发不能改成不同协议。若需整条改协议，先停用，再分别改两端并启用。
+- POST /profiles：请求体含 exitId、protocol、host、port 和可选 name。Shadowsocks 需 method、password；Vless 固定为 TCP REALITY Vision，需 uuid、sni、publicKey，可传 shortId、fingerprint、spiderX。返回 ids[0]。PUT /profiles/{id} 同结构，原协议不变时密码或 UUID 留空沿用。DELETE 不带正文；引用中的配置禁止删除或原地更换关键参数。
+- GET /network 的 exits[].profiles 提供 id、公开参数以及只读 matchKey，永不返回 password 或 uuid。不要将凭据放入名称、URL 或日志。含协议时 GET /backup 返回 409 DATABASE_BACKUP_REQUIRED，请备份数据库与签名密钥。
+- POST /rules 或 PUT /rules/{id} 必须指定 1–256 个不重复的 profileIds，当前 profileId 必须在其中，且归属 exitId。Shadowsocks 的加密方式、密码或 Vless 的 SNI、UUID、Short ID 不一致时返回 422 PROFILE_MISMATCH。服务地址与端口不参与匹配。Vless 公钥不同客户端可能连不上。
+- POST /rules/{id}/switch 只能选已绑定候选；旧规则先编辑录入固定候选。入站和下发仅做 TCP 转发，快照中 exitUid 为当前协议 ID（旧规则为落地 UID），不携带密码和 UUID。
 
-普通 TCP 落地保存后即可在同类型且同组的转发中选用，无需 Agent 在线。新增、导入、恢复或变更端点时，在同一事务内校验并签名。请使用公网 IP 或完整域名；不允许用内网、回环、管理地址或外部映射入口端点作为普通目标。被策略拒绝时返回 422 TARGET_DENIED，整次写入回滚。Agent 仍须在每次连接时检查解析结果。
+普通 TCP 落地及协议无需 Agent 在线。新增、导入、恢复或变更端点时，在同一事务内校验并签名。请使用公网 IP 或完整域名；不允许用内网、回环、管理地址或外部映射入口端点作为普通目标。被策略拒绝时返回 422 TARGET_DENIED，整次写入回滚。Agent 仍须在每次连接时检查解析结果。
 
 旧库里未签名的 TCP 落地须确保所有启用关联的线路类型匹配，首次提交引用该落地的启用规则时补签；升级、浏览和保存停用规则均不会批量激活。该落地若已被其他启用规则引用，签名同样适用于这些规则。旧版单项确认接口及相关状态字段已移除。
 
 ### 本机服务
 
-在「新增落地」填写与线路 **VPS 地址** 完全相同的公网 IP 或域名、目标 TCP 服务端口。不要填外部映射地址、监听端口或回环地址。多个入口共用同一地址时不能推断归属。正常升级主控和所属 Agent 后即可选择保存的落地，不用逐目标执行命令。协议和兼容分组仍须一致。
+在「新增落地」填写与线路 **VPS 地址** 完全相同的公网 IP 或域名、目标 TCP 服务端口。不要填外部映射地址、监听端口或回环地址。多个入口共用同一地址时不能推断归属。正常升级主控和所属 Agent 后即可选择保存的落地，不用逐目标执行命令。每个候选均须通过同机服务范围校验。
 
 `GET /network` 的 `localLineId` 标明唯一所属线路；`localReady` 只表示最近上报的版本支持同机直连或保留了旧版精确配置，不代表在线或可达。普通落地省略这两个只读字段。不支持时可先保存落地，但不可选用（409 `LOCAL_SERVICE_PENDING`）；其他入口不可用（422 `LOCAL_LINE_MISMATCH`）。已经被转发引用的落地需要改成本机端点或更换本机端口时，另建落地再切换。业务备份恢复时本机规则默认停用。
 

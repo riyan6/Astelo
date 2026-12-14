@@ -103,6 +103,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			case "GET logs":
 				body = t.logs(r)
 			case "GET backup":
+				if t.scan("select 1 from exit_profiles limit 1", nil, new(int)) {
+					fail(409, "DATABASE_BACKUP_REQUIRED", "含落地协议，请改用数据库备份并保留原签名密钥；JSON 不包含协议凭据")
+				}
 				body = t.backup()
 				if len(encode(body)) > 5<<20 {
 					fail(413, "BODY_TOO_LARGE", "请使用数据库备份")

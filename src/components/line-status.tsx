@@ -11,7 +11,7 @@ export function LineStatus({ rule }: { rule: ForwardRule }) {
     rule.enabled &&
     applied?.port === rule.port &&
     applied.exitId === rule.exitId &&
-    applied.endpointRev === target?.endpointRev &&
+    (rule.profileId ? applied.exitUid === rule.profileId : applied.endpointRev === target?.endpointRev) &&
     l?.agent === "在线" &&
     s?.runtime === "ready" &&
     s.sync !== "applied"

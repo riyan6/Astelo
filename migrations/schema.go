@@ -17,4 +17,7 @@ var LocalServices string
 //go:embed 005_multi_entry.sql
 var MultiEntry string
 
-const Version = 5
+//go:embed 006_profiles.sql
+var Profiles string
+
+const Version = 6

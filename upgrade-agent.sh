@@ -2,7 +2,7 @@
 # Only the entry Agent. Never replace credentials or replay state.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.11
+tag=v0.1.0-beta.12
 base=/opt/astelo
 service=astelo-agent
 config=/etc/astelo-agent/config.json
@@ -135,7 +135,7 @@ else
   old=$(runuser -u astelo-agent -- "$base/$service" --version)
   case $old in
     "$tag") if [[ $action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi ;;
-    v0.1.0-beta.[1-9]|v0.1.0-beta.10) ;;
+    v0.1.0-beta.[1-9]|v0.1.0-beta.10|v0.1.0-beta.11) ;;
     *) die "不支持从 $old 操作，请手动核对版本" ;;
   esac
   stamp=$(sha256sum "$config" "$token" "$unit" "$service")

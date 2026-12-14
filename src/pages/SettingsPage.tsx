@@ -76,7 +76,7 @@ export function SettingsPage() {
       <section className="rounded-xl border bg-card p-5">
         <h2 className="text-base font-semibold">数据备份</h2>
         <p className="mt-1 text-sm text-muted-foreground">
-          导出线路、落地、转发规则和兼容分组，或从备份文件恢复。
+          未录入落地协议时可导出 JSON。含协议配置时，请备份 SQLite 数据库和原签名密钥。
         </p>
         <div className="mt-4 flex flex-wrap gap-2">
           <Button variant="outline" onClick={exportData}>

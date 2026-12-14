@@ -21,6 +21,10 @@ func (t tx) otherMapping(id, host string, port int) bool {
 func (t tx) validateLine(l *Line) {
 	l.validate()
 	l.Type = clean(l.Type, 100)
+	if t.scan(`select 1 from exit_profiles p left join lines l on l.uid=p.local_line_uid where
+ (l.id=? and p.host<>?) or (p.host=? and (l.id is null or l.id<>?))`, []any{l.ID, l.Host, l.Host, l.ID}, new(int)) {
+		fail(409, "LOCAL_SERVICE_IN_USE", "已配置的落地协议与此线路地址冲突")
+	}
 	l.EntryHost = strings.TrimSpace(l.EntryHost)
 	if t.scan(`select 1 from exits x join lines l on l.uid=x.local_line_uid where
         (l.id=? and x.host<>?) or (l.id<>? and x.host=?)`, []any{l.ID, l.Host, l.ID, l.Host}, new(int)) {
@@ -42,7 +46,7 @@ func (t tx) validateLine(l *Line) {
 		m := &all[i]
 		m.EntryHost = protocol.Host(m.EntryHost)
 		require(m.EntryHost != "" && m.EntryPort >= 1 && m.EntryPort <= 65535 && m.ListenPort >= 1 && m.ListenPort <= 65535, "请完整填写入口地址、入口端口和监听端口，端口范围为 1–65535")
-		if i > 0 {
+		if i > 0 && m.Type != "" {
 			m.Type = requiredProxyType(m.Type)
 		}
 		if t.scan("select 1 from exits where local_line_uid is not null and host=? and port=?", []any{l.Host, m.ListenPort}, new(int)) {
@@ -55,6 +59,9 @@ func (t tx) validateLine(l *Line) {
 			host string
 			port int
 		}{{l.Host, m.ListenPort}, {m.EntryHost, m.EntryPort}} {
+			if t.scan("select 1 from exit_profiles where host=? and port=?", []any{ep.host, ep.port}, new(int)) {
+				fail(409, "ENTRY_CONFLICT", "入口或监听端口与落地协议冲突")
+			}
 			key := protocol.Address(ep.host, ep.port)
 			if owner, ok := occupied[key]; ok && owner != i {
 				fail(409, "LISTENER_CONFLICT", "同一入口端点或监听端口不能重复："+key)

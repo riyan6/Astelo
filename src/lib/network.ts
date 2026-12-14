@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { z } from "zod"
-import { sameProtocol } from "./proxy-protocol"
+import { ruleTargets, targets, type SavedProfile, type Target } from "./profile-targets"
 export { proxyProtocol, proxyProtocolLabel, proxyProtocols, sameProtocol } from "./proxy-protocol"
 
 export const regions = [
@@ -78,6 +78,11 @@ export function lineAt(line: Line, port: number) {
 }
 
 // 只有对应的监听端口才显示映射，不能把旧的 Agent 回执误报成新入口。
+export function ingressParts(line: Line, port?: number) {
+  const m = mappingAt(line, port ?? line.listenPort ?? 0)
+  return m ? { host: m.entryHost, port: m.entryPort } : { host: line.host, port }
+}
+
 export function ingress(line: Line, port?: number) {
   const mapping = mappingAt(line, port ?? line.listenPort ?? 0)
   if (mapping) return endpoint(mapping.entryHost, mapping.entryPort)
@@ -87,6 +92,7 @@ export function ingress(line: Line, port?: number) {
 export type ExitNode = Asset & {
   port: number
   protocol: "TCP" | "UDP"
+  profiles?: SavedProfile[]
   ipType: string
   compatGroup: string
   endpointRev?: number
@@ -100,9 +106,12 @@ export type ForwardRule = {
   port: number
   enabled: boolean
   remark: string
-  compatGroup: string
+  compatGroup?: string
+  profileIds?: string[]
+  profileId?: string
 }
 type Listener = {
+  exitUid: string
   endpointRev: number
   ruleId: string
   port: number
@@ -264,28 +273,14 @@ async function reload() {
 export const localAgentHint = "本机落地需要 beta.10 或更高版本的 Agent 上线。"
 export const localAddressHint = "服务应监听入口网卡的公网地址或通配地址，不支持回环地址、内网地址或 NAT 映射。"
 
-// localReady 只代表 Agent 支持该路径，不代表地址已通过网卡校验或服务可达。
-export function selectable(line: Line | undefined, exit: ExitNode) {
-  return exit.protocol === "TCP" && sameProtocol(line, exit) &&
-    (!exit.localLineId || (line?.id === exit.localLineId && exit.localReady === true))
-}
-
-export function pendingLocal(line: Line | undefined, exit: ExitNode, group?: string) {
-  return !!line && exit.localLineId === line.id && !exit.localReady && exit.protocol === "TCP" &&
-    (!group || exit.compatGroup === group) && sameProtocol(line, exit)
-}
-
 export function localPortConflict(exits: ExitNode[], lineId: string, port: number) {
-  return !!lineId && exits.some((x) => x.localLineId === lineId && x.port === port)
-}
-
-export function eligible(r: ForwardRule, x: ExitNode, line: Line | undefined) {
-  return line?.id === r.lineId && r.compatGroup === x.compatGroup && selectable(lineAt(line, r.port), x)
+  return !!lineId && exits.some((x) => (x.localLineId === lineId && x.port === port) ||
+    x.profiles?.some(p => p.localLineId === lineId && p.port === port))
 }
 
 function exitPayload(x: ExitNode) {
-  const { id, name, host, port, protocol, ipType, compatGroup, region, provider, remark, expires } = x
-  return { id, name, host, port, protocol, ipType, compatGroup, region, provider, remark, expires }
+  const { id, name, host, port, protocol, region, provider, remark, expires } = x
+  return { id, name, host, port, protocol, region, provider, remark, expires }
 }
 
 export function agentError(code: string) {
@@ -392,15 +387,14 @@ export function useNetwork() {
       write(editing ? "rules/" + r.id : "rules", editing ? "PUT" : "POST", r, rev),
     enable: (r: ForwardRule) =>
       write("rules/" + r.id + "/enabled", "POST", { enabled: !r.enabled }, n.revision),
-    switchExit: (rule: ForwardRule, x: ExitNode, rev: number) => {
+    switchExit: (rule: ForwardRule, x: Target, rev: number) => {
       const line = n.lines.find((l) => l.id === rule.lineId)
-      if (pendingLocal(line && lineAt(line, rule.port), x, rule.compatGroup)) throw Error(localAgentHint)
-      if (!eligible(rule, x, line))
-        throw Error("请选择线路类型相同、兼容分组一致的 TCP 落地")
+      if (!ruleTargets(rule, line, targets(n.exits)).some(t => t.id === x.id && t.profileId === x.profileId))
+        throw Error("请选择此入口已配置的候选协议")
       return write(
         "rules/" + rule.id + "/switch",
         "POST",
-        { exitId: x.id, mode: "force" },
+        { exitId: x.id, profileId: x.profileId, mode: "force" },
         rev,
       )
     },

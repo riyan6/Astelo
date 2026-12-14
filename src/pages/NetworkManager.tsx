@@ -1,3 +1,4 @@
+import { ExitProfiles } from "@/components/exit-profiles"
 import { useState, type FormEvent } from "react"
 import { PencilIcon, PlusIcon, SearchIcon, Trash2Icon, UploadIcon } from "lucide-react"
 import { toast } from "sonner"
@@ -21,9 +22,6 @@ import {
   useNetwork,
   localAddressHint,
   localAgentHint,
-  proxyProtocol,
-  proxyProtocolLabel,
-  proxyProtocols,
   regions,
   newId,
   validateHost,
@@ -38,41 +36,8 @@ type Node = Line | ExitNode
 const selectClass =
   "h-9 min-w-0 rounded-lg border border-input bg-background px-2.5 text-sm outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
 // 旧分类只用于展示，不因修改其他字段而重写。
-function protocolLabel(value: string) {
-  return proxyProtocolLabel(value) || (value ? "旧分类：" + value : "未设置")
-}
-
-function LineTypeField({ value, editing, onChange, id = "field-type" }: {
-  id?: string
-  value: string
-  editing: boolean
-  onChange: (value: string) => void
-}) {
-  const label = protocolLabel(value)
-  const protocol = proxyProtocol(value)
-  const required = !editing || !!protocol
-  return (
-    <div className="grid min-w-0 gap-2">
-      <Label htmlFor={id}>线路类型{required && " *"}</Label>
-      <select
-        id={id}
-        className={selectClass}
-        aria-describedby={id + "-hint"}
-        required={required}
-        value={protocol}
-        onChange={(event) => onChange(event.target.value)}
-      >
-        <option value="" disabled>{required ? "请选择代理协议" : label}</option>
-        {proxyProtocols.map((p) => <option key={p} value={p}>{protocolLabel(p)}</option>)}
-      </select>
-      <p id={id + "-hint"} className="text-xs text-muted-foreground">仅可转发到同协议的 TCP 落地。</p>
-    </div>
-  )
-}
-
-function MappingsEditor({ line, editing, onChange }: {
+function MappingsEditor({ line, onChange }: {
   line: Line
-  editing: boolean
   onChange: (value: Line) => void
 }) {
   const { rules, lineStates } = useNetwork()
@@ -87,7 +52,7 @@ function MappingsEditor({ line, editing, onChange }: {
     <fieldset className="grid min-w-0 gap-3 rounded-lg border p-3">
       <legend className="px-1 text-sm font-medium">入口映射</legend>
       <p className="text-xs leading-5 text-muted-foreground">
-        直连只选线路类型。固定入口可添加多组映射，共用一个 Agent，在「规则」中分别选择落地。
+        直连可留空。固定入口可添加多组映射，共用一个 Agent，在「规则」中分别选择落地。
       </p>
       {rows.map((m, i) => {
         const field = (name: string) => i ? name + "-" + (i + 1) : name
@@ -118,7 +83,6 @@ function MappingsEditor({ line, editing, onChange }: {
                   placeholder="VPS 本地端口" value={m.listenPort || ""} onChange={(e) => update({listenPort:Number(e.target.value)})} />
               </div>
             </div>
-            <LineTypeField id={field("field-type")} value={m.type} editing={editing && i===0} onChange={(type) => update({type})} />
             {m.entryHost && !!m.entryPort && line.host && !!m.listenPort && (
               <p className="break-all rounded-md bg-muted p-2 font-mono text-xs leading-5">
                 {endpoint(m.entryHost, m.entryPort)} → {endpoint(line.host, m.listenPort)}
@@ -128,7 +92,7 @@ function MappingsEditor({ line, editing, onChange }: {
         )
       })}
       <Button type="button" variant="outline" size="sm" disabled={rows.length >= 256}
-        onClick={() => replace([...rows, {entryHost: rows.at(-1)?.entryHost || line.host, entryPort: 0, listenPort: 0, type: rows.at(-1)?.type ?? ""}])}>
+        onClick={() => replace([...rows, {entryHost: rows.at(-1)?.entryHost || line.host, entryPort: 0, listenPort: 0, type: ""}])}>
         <PlusIcon />添加端口映射
       </Button>
       {state?.agentBound && rows.some((row) => row.listenPort > 0 && row.listenPort < 1024 && !rules.some((r) => r.lineId === line.id && r.port === row.listenPort)) && (
@@ -187,6 +151,8 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
   const isLine = kind === "line"
   const title = isLine ? "线路" : "落地"
   const items: Node[] = isLine ? lines : exits
+  const [profileId, setProfileId] = useState("")
+  const profileExit = !isLine && exits.find(x => x.id === profileId)
   const [query, setQuery] = useState("")
   const [status, setStatus] = useState("")
   const [region, setRegion] = useState("")
@@ -205,12 +171,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         item.region,
         item.provider,
         item.host,
-        "port" in item ? endpoint(item.host, item.port) : item.type,
+        "port" in item ? endpoint(item.host, item.port) : "",
         "agent" in item ? ingress(item) : "",
-        ...("agent" in item ? mappings(item).flatMap((m) => [endpoint(m.entryHost,m.entryPort), endpoint(item.host,m.listenPort),protocolLabel(m.type)]) : []),
-        "port" in item ? item.compatGroup : "",
-        "port" in item ? item.ipType : "",
-        protocolLabel("agent" in item ? item.type : item.ipType),
+        ...("agent" in item ? mappings(item).flatMap((m) => [endpoint(m.entryHost,m.entryPort), endpoint(item.host,m.listenPort)]) : []),
         item.remark,
       ].some((value) => value.toLowerCase().includes(query.trim().toLowerCase())),
   )
@@ -282,7 +245,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         await saveLine(cleaned, rev, editing)
       } else {
         const old = exits.find((x) => x.id === cleaned.id)
-        const affected = rules.filter((r) => r.exitId === cleaned.id)
+        const affected = rules.filter((r) => !r.profileId && r.exitId === cleaned.id)
         if (
           old &&
           affected.length &&
@@ -304,7 +267,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     }
   }
   async function remove(item: Node) {
-    if (!window.confirm(`确定删除「${item.name}」吗？`)) return
+    if (!window.confirm(`确定删除「${item.name}」${"port" in item && item.profiles?.length ? "及其全部协议配置" : ""}吗？`)) return
     try {
       if (isLine) await deleteLine(item.id)
       else await deleteExit(item.id)
@@ -331,9 +294,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           !["TCP", "UDP"].includes(item.protocol || "")
         )
           throw new Error(`第 ${index + 1} 条数据无效，请检查名称、地区、地址、端口及协议`)
-        const ipType = typeof item.ipType === "string" && proxyProtocol(item.ipType)
-        if (!ipType)
-          throw new Error(`第 ${index + 1} 条数据请在 ipType 填写线路类型：${proxyProtocols.map(proxyProtocolLabel).join("、")}`)
         return {
           id: item.id || newId(),
           name: item.name,
@@ -341,9 +301,9 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
           host: item.host,
           port: item.port!,
           protocol: item.protocol!,
-          compatGroup: item.compatGroup ?? "",
+          compatGroup: "",
           provider: item.provider || "",
-          ipType,
+          ipType: "",
           expires: item.expires || "",
           remark: item.remark || "",
         }
@@ -398,7 +358,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               className="h-9 pl-9 text-sm"
               aria-label={`搜索${title}`}
               type="search"
-              placeholder="名称、编号、地址或线路类型"
+              placeholder="名称、编号、地址或端口"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
             />
@@ -438,15 +398,12 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   <TableHead>入口地址</TableHead>
                   <TableHead>入口端口</TableHead>
                   <TableHead>监听端口</TableHead>
-                  <TableHead>线路类型</TableHead>
                 </>
               ) : (
                 <>
                   <TableHead>落地地址</TableHead>
                   <TableHead>端口</TableHead>
                   <TableHead>协议</TableHead>
-                  <TableHead>兼容分组</TableHead>
-                  <TableHead>线路类型</TableHead>
                 </>
               )}
               <TableHead>服务商</TableHead>
@@ -464,7 +421,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               const state = line && lineStates.find((s) => s.lineId === item.id)
               const statusLabel = state?.retirementPending ? "待下线"
                 : state?.agentBound && line?.agent === "未安装" ? "待连接" : line?.agent
-              const typeLabel = protocolLabel("agent" in item ? item.type : item.ipType)
               const entries = mappings(line)
               const directPorts = refs.map((r) => r.port).sort((a,b) => a-b).join(", ")
               return (
@@ -505,15 +461,17 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                       <TableCell className="max-w-52 truncate" title={item.host}>{item.host}</TableCell>
                       <TableCell>{item.port}</TableCell>
                       <TableCell>{item.protocol}</TableCell>
-                      <TableCell className="max-w-36 truncate" title={item.compatGroup}>{item.protocol === "TCP" ? item.compatGroup : "仅登记"}</TableCell>
                     </>
                   )}
-                  <TableCell className="max-w-36 truncate" >{entries.length ? entries.map((m) => <div key={m.listenPort} className="truncate leading-5" title={protocolLabel(m.type)}>{protocolLabel(m.type)}</div>) : typeLabel}</TableCell>
                   <TableCell className="max-w-36 truncate" title={item.provider}>{item.provider || "—"}</TableCell>
                   <TableCell>{item.expires || "—"}</TableCell>
                   <TableCell className="max-w-40 truncate text-muted-foreground" title={item.remark}>{item.remark || "—"}</TableCell>
                   <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">
                     <div className="flex items-center justify-end gap-0.5">
+                      {"port" in item && item.protocol === "TCP" &&
+                        <Button size="sm" variant="ghost" aria-label={item.name + " 协议"} onClick={() => setProfileId(item.id)}>
+                          协议 <span className="rounded bg-muted px-1.5 text-xs tabular-nums">{item.profiles?.length ?? 0}</span>
+                        </Button>}
                       <Button size="icon-sm" variant="ghost" title="编辑" aria-label={`编辑${item.name}`} onClick={() => edit(item)}><PencilIcon /></Button>
                       {line ? (
                         <AgentMenu key={line.id + ":" + state?.agentBound}
@@ -534,6 +492,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
             })}
           </TableBody>
         </Table>
+        {profileExit && <ExitProfiles key={profileExit.id} node={profileExit} onClose={() => setProfileId("")} />}
         {rulesLine && <LineRules key={rulesLine.id} line={rulesLine} onClose={() => setRulesId("")} />}
         {!filtered.length && (
           <div className="p-10 text-center text-sm text-muted-foreground">
@@ -614,7 +573,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                     <p className="text-xs leading-5 text-muted-foreground">{localAddressHint}</p>
                   )}
               </div>
-              {"agent" in draft && <MappingsEditor line={draft} editing={editing} onChange={(next) => { setError(""); setDraft(next) }} />}
+              {"agent" in draft && <MappingsEditor line={draft} onChange={(next) => { setError(""); setDraft(next) }} />}
               {"port" in draft && (
                 <div className="grid grid-cols-2 gap-3">
                   <div className="grid min-w-0 gap-2">
@@ -667,7 +626,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                 </div>
               </div>
               <div className="grid grid-cols-2 gap-3">
-                {"port" in draft && <LineTypeField editing={editing} value={draft.ipType} onChange={(value) => setField("ipType", value)} />}
                 {"agent" in draft && (
                   <div className="grid min-w-0 content-start gap-2">
                     <Label htmlFor="node-status">Agent 状态</Label>
@@ -684,28 +642,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   />
                 </div>
               </div>
-              {"port" in draft && draft.protocol === "TCP" && (
-                <div className="grid gap-2">
-                  <Label htmlFor="compat">兼容分组 *</Label>
-                  <Input
-                    id="compat"
-                    required
-                    list="groups"
-                    pattern="[a-zA-Z0-9_\-]{1,64}"
-                    placeholder="group-a"
-                    value={draft.compatGroup}
-                    onChange={(e) => setField("compatGroup", e.target.value)}
-                  />
-                  <datalist id="groups">
-                    {Array.from(new Set(exits.map((x) => x.compatGroup))).map((g) => (
-                      <option key={g} value={g} />
-                    ))}
-                  </datalist>
-                  <p className="text-xs text-muted-foreground">
-                    仅填写标识，不要填写密钥。线路类型与分组均相同才可切换。
-                  </p>
-                </div>
-              )}
               <div className="grid min-w-0 gap-2">
                 <Label htmlFor="field-remark">备注</Label>
                 <Input
@@ -735,13 +671,13 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
         <DrawerContent>
           <DrawerHeader>
             <DrawerTitle>批量导入落地</DrawerTitle>
-            <DrawerDescription>粘贴 JSON 数组，编号可省略。地区须为列表中的名称。ipType 填写线路类型，protocol 填写 TCP 或 UDP。</DrawerDescription>
+            <DrawerDescription>粘贴 JSON 数组，编号可省略。地区须为列表中的名称。protocol 填写 TCP 或 UDP。</DrawerDescription>
           </DrawerHeader>
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4">
             <p className="text-xs text-muted-foreground">示例</p>
             <pre className="overflow-x-auto rounded-md bg-muted p-3 text-xs">
               {
-                '[{"name":"香港节点","region":"中国香港","host":"hk.example.com","port":443,"protocol":"TCP","ipType":"Vless","compatGroup":"group-a"}]'
+                '[{"name":"香港节点","region":"中国香港","host":"hk.example.com","port":443,"protocol":"TCP"}]'
               }
             </pre>
             <textarea

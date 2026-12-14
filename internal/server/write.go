@@ -25,7 +25,7 @@ func (t tx) restore(raw []byte, preview bool) M {
 			}
 			fields[k] = encode(rows)
 		}
-		warnings = append(warnings, "已忽略日志、运行状态和流量，请核对兼容分组")
+		warnings = append(warnings, "已忽略日志、运行状态和流量，请核对旧规则的目标")
 		raw = encode(fields)
 	}
 	var b Backup
@@ -59,7 +59,7 @@ func (t tx) restore(raw []byte, preview bool) M {
 		t.addExit(x)
 	}
 	if unclassified {
-		warnings = append(warnings, "旧备份含未分类线路或落地，已有转发保持原样，新增或切换前请补齐线路类型")
+		warnings = append(warnings, "已有转发保持原样，切换前请在落地管理录入协议并为转发选择固定候选")
 	}
 	if t.scan("select 1 from exits where local_line_uid is not null", nil, new(int)) {
 		warnings = append(warnings, "本机转发恢复为停用状态，请重新绑定并核对本机服务后再启用")
@@ -85,12 +85,17 @@ func (t tx) mutate(method, path string, b []byte) M {
 	if len(parts) == 3 {
 		sub = parts[2]
 	}
-	action := map[string]string{"POST": "新增", "PUT": "编辑", "DELETE": "删除"}[method] + map[string]string{"lines": "线路", "rules": "转发", "exits": "落地"}[kind]
+	action := map[string]string{"POST": "新增", "PUT": "编辑", "DELETE": "删除"}[method] + map[string]string{"lines": "线路", "rules": "转发", "exits": "落地", "profiles": "落地协议"}[kind]
 	detail := id
 	var ids []string
 	var retry string
 	catalog := false
 	switch {
+	case kind == "profiles" && ((method == "POST" && len(parts) == 1) || ((method == "PUT" || method == "DELETE") && len(parts) == 2)):
+		detail = t.changeProfile(method, id, b)
+		if method == "POST" {
+			ids = []string{detail}
+		}
 	case method == "POST" && path == "restore":
 		t.restore(b, false)
 		action = "恢复备份"
@@ -113,7 +118,11 @@ func (t tx) mutate(method, path string, b []byte) M {
 						panic(v)
 					}
 				}()
-				x.IPType = requiredProxyType(x.IPType)
+				if x.IPType != "" {
+					x.IPType = requiredProxyType(x.IPType)
+				} else if x.Protocol == "TCP" && x.Group == "" {
+					x.Group = "profile"
+				}
 				t.addExit(x)
 			}()
 			ids = append(ids, x.ID)
@@ -131,10 +140,16 @@ func (t tx) mutate(method, path string, b []byte) M {
 	case len(parts) == 2 && method == "DELETE" && (kind == "lines" || kind == "rules" || kind == "exits"):
 		require(len(b) == 0, "删除请求不接受正文")
 		if kind == "exits" {
+			if t.scan("select 1 from exit_profiles p join rule_profiles rp on rp.profile_id=p.id where p.exit_id=?", []any{id}, new(int)) {
+				fail(409, "PROFILE_IN_USE", "该落地仍被候选列表引用")
+			}
 			t.reserved(func(_, _ string, r protocol.Route) bool { return strings.EqualFold(id, r.ID) })
 			catalog = true
 		}
 		if kind == "lines" {
+			if t.scan("select 1 from exit_profiles p join lines l on p.local_line_uid=l.uid where l.id=?", []any{id}, new(int)) {
+				fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机协议")
+			}
 			var uid string
 			t.scan("select uid from lines where id=?", []any{id}, &uid)
 			if t.scan("select 1 from exits where local_line_uid=?", []any{uid}, new(int)) {
@@ -150,10 +165,20 @@ func (t tx) mutate(method, path string, b []byte) M {
 		decode(b, &l)
 		detail = l.ID + " " + clean(l.Name, 100)
 		if method == "POST" {
-			l.Type = requiredProxyType(l.Type)
+			if l.Type != "" {
+				l.Type = requiredProxyType(l.Type)
+			}
 			t.addLine(l)
 		} else {
 			require(id == l.ID, "编号不可修改")
+			if l.Type == "" {
+				t.scan("select type from lines where id=?", []any{id}, &l.Type)
+			}
+			for i, m := range l.Additional {
+				if m.Type == "" {
+					t.scan("select type from additional_mappings where line_id=? and listen_port=?", []any{id, m.ListenPort}, &l.Additional[i].Type)
+				}
+			}
 			t.validateLine(&l)
 			var oldType, oldHost string
 			require(t.scan("select type,host from lines where id=?", []any{id}, &oldType, &oldHost), "线路不存在")
@@ -174,10 +199,26 @@ func (t tx) mutate(method, path string, b []byte) M {
 	case kind == "exits" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var x Exit
 		decode(b, &x)
+		if method == "PUT" {
+			if x.IPType == "" {
+				t.scan("select ip_type from exits where id=?", []any{id}, &x.IPType)
+			}
+			if x.Group == "" {
+				t.scan("select compat_group from exits where id=?", []any{id}, &x.Group)
+			}
+			if x.Protocol != "TCP" && t.scan("select 1 from exit_profiles where exit_id=?", []any{id}, new(int)) {
+				fail(409, "PROFILE_IN_USE", "含落地协议的节点不能改为 UDP")
+			}
+		}
+		if x.Protocol == "TCP" && x.IPType == "" && x.Group == "" {
+			x.Group = "profile"
+		}
 		x.validateExit()
 		detail = x.ID + " " + x.Name
 		if method == "POST" {
-			x.IPType = requiredProxyType(x.IPType)
+			if x.IPType != "" {
+				x.IPType = requiredProxyType(x.IPType)
+			}
 			t.addExit(x)
 			catalog = x.Protocol == "TCP"
 		} else {
@@ -205,7 +246,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 			}
 			// 修改共享落地的实际地址时，只让引用它的已启用规则断开旧连接。
 			if old.Host != x.Host || old.Port != x.Port {
-				t.exec("update rules set epoch=epoch+1 where enabled and exit_id=?", id)
+				t.exec("update rules set epoch=epoch+1 where enabled and exit_id=? and not exists(select 1 from rule_profiles where rule_id=rules.id)", id)
 			}
 			if catalog && x.Protocol == "TCP" {
 				t.signExit(id)
@@ -227,11 +268,15 @@ func (t tx) mutate(method, path string, b []byte) M {
 		ruleAction := saveRule
 		switch {
 		case method == "POST" && len(parts) == 3 && sub == "switch":
-			var req struct{ ExitID, Mode string }
+			var req struct{ ExitID, Mode, ProfileID string }
 			decode(b, &req)
 			a = *old
 			require(req.Mode == "" || req.Mode == "force", "已取消平滑切换，请刷新页面后重试")
 			a.Exit = req.ExitID
+			if old.ProfileID != "" || req.ProfileID != "" {
+				require(req.ProfileID != "" && old.ProfileID != "", "请选择此转发已有的候选协议")
+				a.ProfileID = req.ProfileID
+			}
 			ruleAction = switchRule
 			action = "切换落地"
 		case method == "POST" && len(parts) == 3 && sub == "enabled":
@@ -254,7 +299,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 	default:
 		fail(404, "NOT_FOUND", "接口不存在")
 	}
-	if !(kind == "rules" && catalog) && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
+	if kind != "profiles" && !(kind == "rules" && catalog) && retry == "" && bytes.Equal(encode(before), encode(t.backup())) {
 		return M{"revision": t.revision(), "state": "unchanged", "operationId": nil, "deliveries": []any{}}
 	}
 	t.exec("update config_meta set revision=revision+1,catalog_rev=catalog_rev+?", catalog)
@@ -272,6 +317,9 @@ func (t tx) write(method, path, match, key string, b []byte) (int, any) {
 		fail(428, "PRECONDITION_REQUIRED", "缺少版本或幂等键")
 	}
 	hash := protocol.Hash(append(encode([]string{method, path, match}), b...))
+	if path == "profiles" || strings.HasPrefix(path, "profiles/") {
+		hash = enc.EncodeToString(t.profileMAC("request", []byte(hash)))
+	}
 	var prev, body string
 	var status int
 	if t.scan("select request_hash,status,response from idempotency where admin_id='admin' and key=? and expires_at>?", []any{key, now()}, &prev, &status, &body) {
@@ -282,6 +330,17 @@ func (t tx) write(method, path, match, key string, b []byte) (int, any) {
 	}
 	if match != fmt.Sprintf("\"%d\"", t.revision()) {
 		fail(412, "REVISION_CONFLICT", "配置已变化，请刷新后重新选择")
+	}
+	// 新建与编辑必须显式配置候选；旧规则在升级后原样运行，启停不要求先迁移。
+	if method == "POST" && path == "rules" || method == "PUT" && strings.HasPrefix(path, "rules/") {
+		var rule Rule
+		decode(b, &rule)
+		require(len(rule.ProfileIDs) > 0 && rule.ProfileID != "", "请至少选择一个落地协议")
+	}
+	if method == "POST" && strings.HasPrefix(path, "rules/") && strings.HasSuffix(path, "/switch") {
+		var req struct{ ExitID, Mode, ProfileID string }
+		decode(b, &req)
+		require(req.ProfileID != "", "请先编辑转发，选择固定候选协议")
 	}
 	result := t.mutate(method, path, b)
 	status = 200

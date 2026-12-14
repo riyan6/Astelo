@@ -91,6 +91,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 		return l
 	}
 	port := func(l *net.TCPListener) int { return l.Addr().(*net.TCPAddr).Port }
+	profiles := map[string]string{}
 	for _, id := range []string{"A", "B", "C"} {
 		l := listen()
 		go func() {
@@ -113,6 +114,8 @@ func testEndToEnd(t *testing.T, fixed bool) {
 			group = "other"
 		}
 		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "port": port(l), "compatGroup": group}, 200)
+		out := call("POST", "profiles", server.M{"exitId": id, "protocol": "Shadowsocks", "method": "aes-256-gcm", "password": group, "host": id + ".example", "port": port(l)}, 200)
+		profiles[id] = out["ids"].([]any)[0].(string)
 	}
 	call("GET", "network", nil, 200)
 	binding, e := s.Binding("issue", "L")
@@ -154,7 +157,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 		if fixed && i == 1 {
 			break
 		}
-		call("POST", "rules", server.M{"id": fmt.Sprint(i), "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "compatGroup": "g"}, 202)
+		call("POST", "rules", server.M{"id": fmt.Sprint(i), "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "profileId": profiles["A"], "profileIds": []string{profiles["A"], profiles["B"]}}, 202)
 	}
 	stop := start()
 	wait := func() {
@@ -191,7 +194,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 		echo(c1, "A")
 		line["additionalMappings"] = []server.M{{"entryHost": "iepl.example", "entryPort": 8443, "listenPort": port(q), "type": "Vless"}}
 		call("PUT", "lines/L", line, 200)
-		call("POST", "rules", server.M{"id": "1", "lineId": "L", "exitId": "A", "port": port(q), "enabled": true, "compatGroup": "g"}, 202)
+		call("POST", "rules", server.M{"id": "1", "lineId": "L", "exitId": "A", "port": port(q), "enabled": true, "profileId": profiles["A"], "profileIds": []string{profiles["A"], profiles["B"]}}, 202)
 		// 先占住新增端口，整版拒绝时原长连接必须继续工作。
 		for i := 0; ; i++ {
 			st := call("GET", "network", nil, 200)["lineStates"].([]any)[0].(map[string]any)
@@ -214,8 +217,8 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	c2 := dial(q)
 	echo(c1, "A")
 	echo(c2, "A")
-	call("POST", "rules/0/switch", server.M{"exitId": "C"}, 422)
-	call("POST", "rules/0/switch", server.M{"exitId": "B"}, 202)
+	call("POST", "rules/0/switch", server.M{"profileId": profiles["C"], "exitId": "C"}, 422)
+	call("POST", "rules/0/switch", server.M{"profileId": profiles["B"], "exitId": "B"}, 202)
 	wait()
 	checkClosed := func(c net.Conn) {
 		t.Helper()
@@ -228,7 +231,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	c3 := dial(p)
 	echo(c2, "A")
 	echo(c3, "B")
-	call("POST", "rules/0/switch", server.M{"exitId": "A", "mode": "force"}, 202)
+	call("POST", "rules/0/switch", server.M{"profileId": profiles["A"], "exitId": "A", "mode": "force"}, 202)
 	wait()
 	checkClosed(c3)
 	echo(c2, "A")

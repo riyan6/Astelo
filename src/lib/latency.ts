@@ -102,7 +102,7 @@ export function latencyText(v: Reading | number | null | undefined) {
 }
 export function useTrend(line: Line | undefined, exit: ExitNode | undefined, hours: number, m: Matrix) {
   const url =
-    line && exit
+    line && exit?.endpointRev
       ? "latency/history?lineId=" +
         line.id +
         "&exitId=" +

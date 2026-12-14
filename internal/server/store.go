@@ -99,7 +99,11 @@ func Open(file string) (*Server, error) {
 		case 4:
 			t.exec(migrations.MultiEntry)
 			fallthrough
+		case 5:
+			t.exec(migrations.Profiles)
+			fallthrough
 		case migrations.Version:
+			t.exec("select profile_id from rule_profiles limit 0")
 			t.exec("select entry_host,entry_port,listen_port,type from line_mappings limit 0")
 			t.exec("select panel_enrolled from agents limit 0")
 			t.exec("select local_line_uid from exits limit 0")

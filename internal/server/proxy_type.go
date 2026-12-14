@@ -42,7 +42,7 @@ func checkPair(line, exit string, allowUnclassified bool) {
 func (t tx) checkActivePairs(lineID, exitID string, strict bool) {
 	t.each(`select coalesce(m.type,l.type),x.ip_type from rules r join lines l on l.id=r.line_id
         left join additional_mappings m on m.line_id=r.line_id and m.listen_port=r.port
-		join exits x on x.id=r.exit_id where r.enabled and (l.id=? or x.id=?)`,
+		join exits x on x.id=r.exit_id where r.enabled and (l.id=? or x.id=?) and not exists(select 1 from rule_profiles rp where rp.rule_id=r.id)`,
 		[]any{lineID, exitID}, func(row *sql.Rows) {
 			var line, exit string
 			check(row.Scan(&line, &exit))

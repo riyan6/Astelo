@@ -29,7 +29,7 @@ func (t tx) targetsFor(uid string) []protocol.Target {
 
 // CLI 和一次性安装命令使用同一个绑定事务，不允许覆盖现有绑定。
 func (t tx) issueBinding(line, uid string, rev int64) M {
-	if t.scan("select 1 from rules r join exits x on x.id=r.exit_id where r.enabled and x.local_line_uid=?", []any{uid}, new(int)) {
+	if t.scan("select 1 from rules r join exits x on x.id=r.exit_id left join rule_profiles rp on r.id=rp.rule_id and rp.position=0 left join exit_profiles p on p.id=rp.profile_id where r.enabled and (case when p.id is null then x.local_line_uid else p.local_line_uid end)=?", []any{uid}, new(int)) {
 		fail(409, "LOCAL_SERVICE_IN_USE", "换绑前请先停用原线路上的本机转发，核对新入口的本机服务后再启用")
 	}
 	token := random(32)

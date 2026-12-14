@@ -4,7 +4,7 @@
 
 ## 管理机
 
-[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)、[002_fixed_entry.sql](../migrations/002_fixed_entry.sql)、[003_enrollment.sql](../migrations/003_enrollment.sql)、[004_local_services.sql](../migrations/004_local_services.sql) 和 [005_multi_entry.sql](../migrations/005_multi_entry.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1–4 升到 5，旧版直连线路和已有固定映射保持原样，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
+[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用嵌入二进制的 [001_init.sql](../migrations/001_init.sql)、[002_fixed_entry.sql](../migrations/002_fixed_entry.sql)、[003_enrollment.sql](../migrations/003_enrollment.sql)、[004_local_services.sql](../migrations/004_local_services.sql) 、[005_multi_entry.sql](../migrations/005_multi_entry.sql) 和 [006_profiles.sql](../migrations/006_profiles.sql)，不能预先执行设计稿。管理端在事务内将 user_version 1–5 升到 6，旧版直连线路和已有固定映射保持原样，业务快照、线路绑定和登录数据不变。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
 
 [write.go](../internal/server/write.go) 在检查幂等记录后检查全局版本。事务内更新业务、操作、审计和首次响应，失败全部回滚。[network.go](../internal/server/network.go) 按端口排序生成线路快照，仅发布发生变化的线路。控制面新配置可在离线期间继续提交。最后确认版本至最新版本的快照并集保护尚不能释放的端口和资产。确认下线前禁止换绑。
 

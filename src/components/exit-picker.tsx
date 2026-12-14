@@ -2,16 +2,13 @@ import { useState } from "react"
 import { ArrowLeftRightIcon, RefreshCwIcon, ArrowDownNarrowWideIcon } from "lucide-react"
 import { toast } from "sonner"
 import {
-  eligible,
   endpoint,
   ingress,
-  lineAt,
-  localAgentHint,
-  pendingLocal,
   proxyProtocolLabel,
   useNetwork,
   type ForwardRule,
 } from "@/lib/network"
+import { ruleTargets, targets, differentKeys } from "@/lib/profile-targets"
 import { latency, latencyText, refreshSamples, useSampleTime } from "@/lib/latency"
 import { NodeFlag } from "./node-flag"
 import { Button } from "./ui/button"
@@ -27,8 +24,7 @@ import {
 
 export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched?: () => void }) {
   const { lines, exits, switchExit, revision, busy, lineStates } = useNetwork()
-  const line = lineAt(lines.find((item) => item.id === rule.lineId)!, rule.port)
-  const protocol = proxyProtocolLabel(line.type)
+  const line = lines.find((item) => item.id === rule.lineId)!
   const [rev, setRev] = useState(revision)
   const applied = lineStates
     .find((s) => s.lineId === rule.lineId)
@@ -37,12 +33,12 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
   const [search, setSearch] = useState("")
   const [sorted, setSorted] = useState(false)
   const time = useSampleTime()
-  const pending = open && exits.some((x) => pendingLocal(line, x, rule.compatGroup))
+  const candidates = ruleTargets(rule, line, targets(exits))
+  const protocol = proxyProtocolLabel(candidates[0]?.profileType)
   const matches = open
-    ? exits
-        .filter((x) => eligible(rule, x, line))
+    ? candidates
         .filter((exit) =>
-          [exit.region, exit.name, exit.provider, endpoint(exit.host, exit.port)].some((v) =>
+          [exit.region, exit.name, exit.profileName, exit.provider, endpoint(exit.host, exit.port)].some((v) =>
             v.toLowerCase().includes(search.trim().toLowerCase()),
           ),
         )
@@ -92,6 +88,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
               切到不同地址或端口时，本规则的现有连接会断开。
             </p>
           )}
+          {differentKeys(candidates) && <p className="mb-2 text-xs text-amber-600">公钥不同，原客户端配置可能连不上</p>}
           <Input
             type="search"
             placeholder="搜索地区、节点、服务商或地址"
@@ -101,7 +98,7 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           />
           <div className="flex items-center mt-3 gap-1">
             <span className="text-xs text-muted-foreground mr-auto">
-              {protocol || "类型待补齐"} · {rule.compatGroup}
+              {protocol || "未选择协议"} · {candidates.length} 个候选
             </span>
             <Button
               size="sm"
@@ -119,14 +116,11 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
           </div>
         </div>
         <div className="min-h-0 overflow-y-auto p-2">
-          {pending && <p className="p-2 text-xs text-muted-foreground">{localAgentHint}</p>}
-          {!matches.length && (!pending || search.trim()) && (
+          {!matches.length && (
             <p className="text-center p-6 text-muted-foreground">
-              {!protocol
-                ? "请在线路管理中补齐此入口的线路类型"
-                : search.trim()
+              {search.trim()
                   ? "没有匹配的节点"
-                  : "没有同类型、同兼容组的 TCP 落地"}
+                  : "请先编辑转发并选择落地协议"}
             </p>
           )}
           {groups.map((region) => (
@@ -140,10 +134,10 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
               {matches
                 .filter(({ exit }) => !region || exit.region === region)
                 .map(({ exit, value }) => {
-                  const current = rule.exitId === exit.id
+                  const current = rule.profileId === exit.profileId
                   return (
                     <button
-                      key={exit.id}
+                      key={exit.profileId}
                       disabled={current || busy}
                       className="flex w-full items-center gap-2 text-left p-2 rounded-lg hover:bg-muted disabled:bg-muted enabled:cursor-pointer"
                       onClick={async () => {
@@ -158,12 +152,12 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
                     >
                       {sorted && <NodeFlag region={exit.region} className="size-4 shrink-0" />}
                       <span className="min-w-0 mr-auto">
-                        <span className="block truncate font-medium">{exit.name}</span>
+                        <span className="block truncate font-medium">{exit.name} · {exit.profileName}</span>
                         <span className="block truncate text-xs text-muted-foreground">
                           {exit.provider} · {endpoint(exit.host, exit.port)}
                         </span>
                       </span>
-                      {applied?.exitId === exit.id && <span className="text-xs">上次确认</span>}
+                      {applied?.exitUid === exit.profileId && <span className="text-xs">上次确认</span>}
                       {current && (
                         <span className="text-xs text-muted-foreground shrink-0">期望</span>
                       )}

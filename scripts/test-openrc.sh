@@ -96,9 +96,10 @@ if int(sys.argv[1])==443:
                 additionalMappings=[dict(entryHost="entry.example",entryPort=28443,listenPort=8443,type="Vless")])
 write("lines",line)
 write("exits",dict(id="X1",name="Exit",ipType="VLESS",host="exit.example",port=443,protocol="TCP",compatGroup="a",region="日本"))
-write("rules",dict(id="R1",lineId="L1",exitId="X1",port=int(sys.argv[1]),enabled=True,compatGroup="a"))
+profile=write("profiles",dict(exitId="X1",host="exit.example",port=443,protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))["ids"][0]
+write("rules",dict(id="R1",lineId="L1",exitId="X1",port=int(sys.argv[1]),enabled=True,profileId=profile,profileIds=[profile]))
 if int(sys.argv[1])==443:
-    write("rules",dict(id="R2",lineId="L1",exitId="X1",port=8443,enabled=True,compatGroup="a"))
+    write("rules",dict(id="R2",lineId="L1",exitId="X1",port=8443,enabled=True,profileId=profile,profileIds=[profile]))
 cmd=write("lines/L1/enrollment",{"action":""})["command"]
 ticket=re.search(r"'([A-Za-z0-9_-]{43})'",cmd).group(1)
 sha=hashlib.sha256(Path("/release/install.sh").read_bytes()).hexdigest()

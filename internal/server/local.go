@@ -10,7 +10,7 @@ import (
 )
 
 // 仅同一条登记线路可使用其本机端点；不解析域名，不把不同地址推断成同一台机器。
-func (t tx) scopeTarget(a *protocol.Target, u *url.URL) {
+func (t tx) scopeTarget(a *protocol.Target, u *url.URL, profile bool) {
 	if !t.scan("select uid from lines where host=?", []any{a.Host}, &a.LocalLine) {
 		return
 	}
@@ -18,7 +18,7 @@ func (t tx) scopeTarget(a *protocol.Target, u *url.URL) {
 		fail(422, "AMBIGUOUS_LINE", "该 VPS 地址对应多条线路，无法确定本机落地归属")
 	}
 	// 不把仍有规则引用的公网目标或旧版未签记录静默变为本地服务。
-	if t.scan("select 1 from rules where exit_id=?", []any{a.ID}, new(int)) {
+	if !profile && t.scan("select 1 from rules r where exit_id=? and not exists(select 1 from rule_profiles rp where rp.rule_id=r.id)", []any{a.ID}, new(int)) {
 		fail(422, "TARGET_DENIED", "请另建本机落地后再切换，不能直接更改已有转发的本机端点")
 	}
 	control, _ := strconv.Atoi(u.Port())
