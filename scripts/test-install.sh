@@ -144,7 +144,7 @@ elif phase == "low":
     assert res.status == 200, res.status
     command = json.load(res)["command"]
     code = re.search(r"'([A-Za-z0-9_-]{43})'", command).group(1)
-    sha = hashlib.sha256(pathlib.Path("release/install.sh").read_bytes()).hexdigest()
+    sha = hashlib.sha256(pathlib.Path("release/agent-setup.sh").read_bytes()).hexdigest()
     tag=(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()
     expected=copy_command(sha,tag,r"""printf '%s\n' 'TICKET' | sh "$f" join 'https://127.0.0.1:18443'""".replace("TICKET",code))
     assert command == expected and len(command) <= 500
