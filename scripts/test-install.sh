@@ -72,7 +72,7 @@ def network():
     assert response.status == 200
     return json.load(response)
 def write(path, data, method="POST"):
-    if path == "rules" and phase in ("after","low","hot"):
+    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case == "12")):
         x = next(x for x in network()["exits"] if x["id"] == data["exitId"])
         if not x.get("profiles"):
             write("profiles", dict(exitId=x["id"],host=x["host"],port=x["port"],protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))
@@ -93,7 +93,7 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7","8","9"):
+    if case not in ("4","5","6","7","8","9","12"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
@@ -150,8 +150,11 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7","8","9"):
-        assert any(r["id"] == "Existing" and r["port"] == 10003 for r in state["rules"])
+    if case in ("4","5","6","7","8","9","12"):
+        existing = next(r for r in state["rules"] if r["id"] == "Existing")
+        assert existing["port"] == 10003 and existing["enabled"]
+        if case == "12":
+            assert existing["name"] == "转发 10003" and existing["profileId"] in existing["profileIds"]
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
         write("rules", {"id":"Mapped","lineId":"L1","exitId":old,"port":10001,
@@ -190,14 +193,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 8 9 4; do
-  v=${fixture:0:1}
+for fixture in 1 2 3 3signer 5 6 7 8 9 12 4; do
+  v=${fixture%signer}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password

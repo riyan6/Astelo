@@ -111,6 +111,10 @@ jobs:
             git archive "${commits[$v]}" | tar xf - -C "$dir"
             (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.$v" -o astelo-server ./cmd/server)
           done
+          dir="$RUNNER_TEMP/beta12"
+          mkdir "$dir"
+          git archive a5bab808294dffcd24581a8c07147ccc5c98c84a | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.12" -o astelo-server ./cmd/server)
           (cd "$RUNNER_TEMP/beta4" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.4" -o astelo-agent ./cmd/agent)
           (cd "$RUNNER_TEMP/beta6" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.6" -o astelo-agent ./cmd/agent)
           sudo bash scripts/test-install.sh github-runner "$RUNNER_TEMP"
