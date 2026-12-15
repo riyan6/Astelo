@@ -688,7 +688,7 @@ export function DashboardPage() {
                             <span className="topology-heading">
                               <NodeFlag region={region} className="topology-flag" />
                               <span className="truncate">{name}</span>
-                              <small className="truncate">{exits[id].localLineId ? (exits[id].localReady ? "本机" : "等待 Agent") : profileName || provider}</small>
+                              <small className="truncate">{exits[id].localLineId && !exits[id].localReady ? "等待 Agent" : profileName || provider}</small>
                             </span>
                             <NodeBadges port={port} protocol={proxyProtocolLabel(exits[id].profileType)} />
                           </button>

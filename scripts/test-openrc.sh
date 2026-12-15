@@ -11,6 +11,7 @@ IMAGE
   for port in 10001 443; do
     docker run --rm --init --network none --cap-add SYS_PTRACE \
       -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$RUNNER_TEMP/beta12/astelo-agent:/beta12-agent:ro" -v "$RUNNER_TEMP/beta13/astelo-agent:/beta13-agent:ro" \
+      -v "$RUNNER_TEMP/beta14/astelo-agent:/beta14-agent:ro" \
       -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" "$image" bash /test guest "$port"
   done
   exit 0
@@ -166,7 +167,7 @@ if [[ -f /.dockerenv || -f /beta9-agent ]]; then
   check
   echo "Verified beta.9 OpenRC Agent upgrade on port $port"
 fi
-for v in 12 13; do
+for v in 12 13 14; do
   [[ -f /beta$v-agent ]] || continue
   rc-service astelo-agent stop
   install -m 0755 "/beta$v-agent" /opt/astelo/astelo-agent
