@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.12
+  version: 0.1.0-beta.13
 servers:
 - url: "/api/v1"
 security:
@@ -87,6 +87,86 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Network"
+  "/clash":
+    get:
+      summary: 读取 Clash 订阅配置及可选转发
+      responses:
+        '200':
+          description: revision、library、nodes、links
+    put:
+      summary: 保存订阅、模板、分流规则、策略组及规则集
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [revision, library]
+              properties:
+                revision: {type: integer, format: int64}
+                library: {type: object}
+      responses:
+        '200': {description: 已保存，返回最新配置}
+        '409': {description: 版本已变化}
+        '422': {description: 订阅或 YAML 校验失败}
+  "/clash/links/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: {type: string}
+    get:
+      summary: 读取已有订阅链接
+      responses:
+        '200': {description: 返回 path}
+        '404': {description: 订阅不存在或链接已停用}
+    post:
+      summary: 生成新订阅链接并覆盖已有链接
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      responses:
+        '200': {description: 返回新 path}
+    delete:
+      summary: 停用订阅链接
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      responses:
+        '204': {description: 已停用}
+  "/clash/{token}.yaml":
+    servers:
+    - url: "/"
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema: {type: string}
+    get:
+      security: []
+      summary: 客户端读取 Clash 订阅
+      responses:
+        '200':
+          description: 完整 YAML，包含代理凭据
+          content:
+            application/yaml:
+              schema: {type: string}
+        '404': {description: 链接不存在或已停用}
+    head:
+      security: []
+      summary: 客户端检查订阅响应头
+      responses:
+        '200': {description: 订阅可用}
+        '404': {description: 链接不存在或已停用}
   "/lines":
     post:
       summary: 新增 Line
@@ -983,7 +1063,7 @@ paths:
           type: string
   "/backup":
     get:
-      summary: 导出（存在落地协议时返回 409 DATABASE_BACKUP_REQUIRED）
+      summary: 导出（存在落地协议或 Clash 订阅配置时返回 409 DATABASE_BACKUP_REQUIRED）
       responses:
         default:
           description: 请求失败
@@ -1027,7 +1107,7 @@ paths:
               "$ref": "#/components/schemas/Object"
   "/latency/matrix":
     get:
-      summary: 最新 TCP 延迟
+      summary: 最新 TCP 延迟；协议端点样本带 profileId，旧节点样本不带
       responses:
         default:
           description: 请求失败
@@ -1072,6 +1152,12 @@ paths:
       - name: exitId
         in: query
         required: true
+        schema:
+          type: string
+      - name: profileId
+        in: query
+        required: false
+        description: 不填则返回节点默认端口的历史；指定时必须属于 exitId。
         schema:
           type: string
       - name: range
@@ -1198,6 +1284,7 @@ components:
       required: [exitId, host, port, protocol]
       properties:
         id: {type: string, readOnly: true}
+        endpointRev: {type: integer, readOnly: true}
         exitId: {type: string}
         name: {type: string, maxLength: 100}
         host: {type: string}
@@ -1273,6 +1360,10 @@ components:
       properties:
         id:
           type: string
+        name:
+          type: string
+          maxLength: 100
+          description: 拓扑和转发表的名称；兼容旧调用，省略时保留原名，新规则默认为「转发 <监听端口>」。
         lineId:
           type: string
         exitId:
@@ -1515,6 +1606,8 @@ components:
           type: string
         exitId:
           type: string
+        profileId:
+          type: string
         range:
           type: string
         stepMinutes:
@@ -1531,7 +1624,16 @@ components:
         items:
           type: array
           items:
-            "$ref": "#/components/schemas/Object"
+            type: object
+            properties:
+              lineId: {type: string}
+              exitId: {type: string}
+              profileId: {type: string, description: 有此字段则按此协议端点匹配}
+              endpointRev: {type: integer}
+              status: {type: string}
+              measuredAt: {type: integer, nullable: true}
+              delayMs: {type: number, nullable: true}
+              stale: {type: boolean}
         revision:
           type: integer
         serverTime:

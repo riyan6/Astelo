@@ -7,6 +7,11 @@ import {
   HistoryIcon,
   LayoutDashboardIcon,
   RouteIcon,
+  RssIcon,
+  ListOrderedIcon,
+  WorkflowIcon,
+  LibraryIcon,
+  FileSlidersIcon,
   Settings2Icon,
 } from "lucide-react"
 import { Link } from "react-router-dom"
@@ -51,6 +56,16 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
             { title: "线路管理", url: "/lines", icon: <RouteIcon />, count: lines.length },
             { title: "落地管理", url: "/exits", icon: <GlobeIcon />, count: exits.length },
             { title: "转发管理", url: "/forwards", icon: <ArrowLeftRightIcon />, count: rules.length },
+          ]}
+        />
+        <NavMain
+          label="订阅管理"
+          items={[
+            { title: "订阅管理", url: "/subscriptions", icon: <RssIcon /> },
+            { title: "规则管理", url: "/subscriptions/rules", icon: <ListOrderedIcon /> },
+            { title: "策略管理", url: "/subscriptions/policies", icon: <WorkflowIcon /> },
+            { title: "规则集", url: "/subscriptions/sets", icon: <LibraryIcon /> },
+            { title: "配置模板", url: "/subscriptions/templates", icon: <FileSlidersIcon /> },
           ]}
         />
         <NavMain

@@ -28,11 +28,22 @@ func (t tx) samples(uid, id string, b []byte) M {
 		require(a.Minute <= now()/60000 && a.Minute >= now()/60000-1 && now() < start+120000, "采样过期")
 	}
 	services := t.support(uid)
+	profiles := map[string]int64{}
+	for _, target := range t.profileTargetsFor(uid, services) {
+		profiles[target.UID] = target.Rev
+	}
 	seen := map[string]bool{}
 	accepted := 0
 	for _, s := range a.Items {
-		var target protocol.Target
-		require(!seen[s.UID] && s.At >= start && s.At < end && s.At <= now()+5000 && t.scan("select host,port,coalesce(local_line_uid,'') from exits where uid=? and endpoint_rev=? and protocol='TCP'", []any{s.UID, s.Rev}, &target.Host, &target.Port, &target.LocalLine) && serviceAllowed(uid, services, target), "样本目标或时间无效")
+		require(!seen[s.UID] && s.At >= start && s.At < end && s.At <= now()+5000, "样本目标或时间无效")
+		rev, isProfile := profiles[s.UID]
+		if isProfile {
+			require(s.Rev == rev, "样本目标或时间无效")
+		} else {
+			var target protocol.Target
+			require(t.scan("select host,port,coalesce(local_line_uid,'') from exits where uid=? and endpoint_rev=? and protocol='TCP'", []any{s.UID, s.Rev}, &target.Host, &target.Port, &target.LocalLine) &&
+				serviceAllowed(uid, services, target), "样本目标或时间无效")
+		}
 		seen[s.UID] = true
 		switch s.Status {
 		case "ok":
@@ -45,11 +56,15 @@ func (t tx) samples(uid, id string, b []byte) M {
 		if duplicate {
 			continue
 		}
-		if a.Job == "" && t.exec("insert into samples values(?,?,?,?,?,?,?,?) on conflict do nothing", uid, s.UID, s.Rev, a.Minute, s.Status, s.Delay, s.At, now()) == 0 {
+		sampleTable, latestTable, targetColumn := "samples", "latest", "exit_uid"
+		if isProfile {
+			sampleTable, latestTable, targetColumn = "profile_samples", "profile_latest", "profile_id"
+		}
+		if a.Job == "" && t.exec("insert into "+sampleTable+" values(?,?,?,?,?,?,?,?) on conflict do nothing", uid, s.UID, s.Rev, a.Minute, s.Status, s.Delay, s.At, now()) == 0 {
 			continue
 		}
 		accepted++
-		t.exec(`insert into latest values(?,?,?,?,?,?) on conflict(line_uid,exit_uid) do update set endpoint_rev=excluded.endpoint_rev,measured_at=excluded.measured_at,status=excluded.status,delay_us=excluded.delay_us where excluded.measured_at>latest.measured_at or excluded.endpoint_rev>latest.endpoint_rev`, uid, s.UID, s.Rev, s.At, s.Status, s.Delay)
+		t.exec(`insert into `+latestTable+` values(?,?,?,?,?,?) on conflict(line_uid,`+targetColumn+`) do update set endpoint_rev=excluded.endpoint_rev,measured_at=excluded.measured_at,status=excluded.status,delay_us=excluded.delay_us where excluded.measured_at>`+latestTable+`.measured_at or excluded.endpoint_rev>`+latestTable+`.endpoint_rev`, uid, s.UID, s.Rev, s.At, s.Status, s.Delay)
 	}
 	if a.Job != "" && !duplicate {
 		t.exec("update refresh_lines set state='done' where job_id=? and line_uid=?", a.Job, uid)
@@ -74,9 +89,22 @@ func (t tx) latency(r *http.Request, path string, b []byte, measure bool) (int, 
 			}
 			items = append(items, M{"lineId": l, "exitId": x, "endpointRev": rev, "status": s, "measuredAt": ts, "delayMs": delay, "stale": ts != nil && at-*ts > 120000})
 		})
+		t.each(`select l.id,p.exit_id,p.id,p.endpoint_rev,m.status,m.measured_at,m.delay_us
+ from profile_latest m join lines l on l.uid=m.line_uid join exit_profiles p on p.id=m.profile_id and p.endpoint_rev=m.endpoint_rev
+ where (?='' or l.id=?) and (p.local_line_uid is null or p.local_line_uid=l.uid)`, []any{line, line}, func(row *sql.Rows) {
+			var l, exit, p, status string
+			var rev, ts int64
+			var d *int64
+			check(row.Scan(&l, &exit, &p, &rev, &status, &ts, &d))
+			var delay any
+			if d != nil {
+				delay = ms(float64(*d))
+			}
+			items = append(items, M{"lineId": l, "exitId": exit, "profileId": p, "endpointRev": rev, "status": status, "measuredAt": ts, "delayMs": delay, "stale": at-ts > 120000})
+		})
 		return 200, M{"revision": t.revision(), "serverTime": at, "items": items}
 	case "GET latency/history":
-		return 200, t.history(line, q.Get("exitId"), q.Get("range"), at)
+		return 200, t.historyFor(line, q.Get("exitId"), q.Get("profileId"), q.Get("range"), at)
 	case "POST latency/refresh":
 		if !measure {
 			fail(409, "MEASUREMENT_DISABLED", "延迟测量已关闭")
@@ -162,6 +190,9 @@ func (s stats) values() (avg, failure any, status string) {
 	return
 }
 func (t tx) history(line, exit, span string, at int64) M {
+	return t.historyFor(line, exit, "", span, at)
+}
+func (t tx) historyFor(line, exit, profileID, span string, at int64) M {
 	interval := map[string][2]int64{"1h": {60, 1}, "24h": {1440, 15}, "7d": {10080, 120}}[span]
 	n, step := interval[0], interval[1]
 	require(n > 0, "时间范围无效")
@@ -171,12 +202,17 @@ func (t tx) history(line, exit, span string, at int64) M {
 	if p != "TCP" {
 		fail(422, "UNSUPPORTED_PROTOCOL", "仅支持 TCP")
 	}
+	table, column := "samples", "exit_uid"
+	if profileID != "" {
+		require(t.scan(`select p.endpoint_rev from exit_profiles p where p.id=? and p.exit_id=? and (p.local_line_uid is null or p.local_line_uid=?)`, []any{profileID, exit, l}, &rev), "落地协议不存在")
+		table, column, x = "profile_samples", "profile_id", profileID
+	}
 	end := at/60000 + 1
 	start := end - n
 	buckets := make([]stats, n/step)
 	var all stats
 	missing := n
-	t.each("select minute,status,delay_us from samples where line_uid=? and exit_uid=? and endpoint_rev=? and minute>=? and minute<? order by minute", []any{l, x, rev, start, end}, func(row *sql.Rows) {
+	t.each("select minute,status,delay_us from "+table+" where line_uid=? and "+column+"=? and endpoint_rev=? and minute>=? and minute<? order by minute", []any{l, x, rev, start, end}, func(row *sql.Rows) {
 		var minute int64
 		var status string
 		var d *int64
@@ -199,5 +235,9 @@ func (t tx) history(line, exit, span string, at int64) M {
 	if all.success > 1 {
 		summary["jitterMs"] = ms(all.jitter / float64(all.success-1))
 	}
-	return M{"lineId": line, "exitId": exit, "range": span, "from": start * 60000, "to": end * 60000, "stepMinutes": step, "summary": summary, "points": points}
+	out := M{"lineId": line, "exitId": exit, "range": span, "from": start * 60000, "to": end * 60000, "stepMinutes": step, "summary": summary, "points": points}
+	if profileID != "" {
+		out["profileId"] = profileID
+	}
+	return out
 }

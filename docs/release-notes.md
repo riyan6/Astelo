@@ -1,5 +1,5 @@
-**每个入口固定一组落地协议。** 已运行 beta.11 的入口 Agent 无需重装；[升级管理端](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.12/docs/deployment.md#upgrade-server)后强制刷新页面。
+- **Clash 订阅**：新增订阅管理、规则管理、策略管理、规则集和配置模板。模板只写 YAML 开头，保存订阅后可直接复制 URL 到 Clash / Mihomo，面板不展示配置正文。
+- **转发和拓扑**：可给转发命名，拓扑入口显示转发名与端口，不再显示协议标签；落地仍显示实际协议。转发表移除了规则编号列。
+- **延迟**：拓扑按入口 Agent 确认的当前落地地址和端口取 TCP 读数，不拿同一机器的另一个端口补数；未收到样本时显示「未测量」。
 
-- 落地管理 → 协议：每个 TCP 落地可手动录入或粘贴多条单节点链接（逐条导入）。支持 Shadowsocks 和 Vless REALITY Vision。
-- 转发管理 → 编辑：选择入口与一个或多个匹配协议，清空可重新选择。不同服务端口可共用，首页拓扑与线路抽屉仅在已选范围切换。旧转发继续运行，不自动绑定候选；首次编辑或切换前请补录配置。
-- 管理端加密保存凭据，不发送给 Agent。含协议的库请[备份数据库与原密钥](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.12/docs/deployment.md#profiles)，不支持 JSON 导出。SQLite 自动迁移至 v6，回退必须恢复升级前配套备份。
+**从 beta.12 升级只需更新管理端并刷新页面**，原 Agent、转发和端口映射继续使用。SQLite 会自动迁移至 v8；[升级方法](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.13/docs/deployment.md#upgrade-server)。回退时使用升级前的数据库和原密钥。

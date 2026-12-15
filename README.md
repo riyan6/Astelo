@@ -23,7 +23,7 @@
 
 ## 升级现有部署
 
-- **beta.11 → beta.12**：只需升级管理端并强制刷新页面。已有转发保持原样；要切换时，先给 TCP 落地添加协议，再编辑该条转发并勾选候选。含协议的库请使用[数据库与密钥备份](docs/deployment.md#profiles)，不可只存 JSON。
+- **beta.12 → beta.13**：只需升级管理端并强制刷新页面，已有 Agent 与转发无需重装。已有规则自动获得默认名称，可在转发管理中修改。订阅可复制到 Clash / Mihomo；含协议或订阅的库请使用[数据库与密钥备份](docs/deployment.md#profiles)，不可只存 JSON。
 
 - **已安装入口改为 5 秒同步**：在入口机执行[入口升级脚本](docs/deployment.md#upgrade-agent)，不用重绑。重启会中断现有连接，建议安排维护窗口。延迟仍按分钟采样，与 24 小时图的 15 分钟汇总不同。
 - **管理机**：普通远端转发可继续使用旧入口。要使用[本机落地](docs/deployment.md#local-service)，请先升级管理机，再升级对应入口 Agent 一次。无需逐个端口运行命令。默认安装的 beta.1 至 beta.11 请使用[管理端升级脚本](docs/deployment.md#upgrade-server)，不要重跑安装、初始化或签发命令。升级保留现有账号和配置，不会安装或重启入口 Agent。
@@ -35,7 +35,7 @@
 Linux + systemd（管理端需 247+），以下命令仅用于首次安装管理机。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。管理服务使用 systemd 提供的密钥签名，请保留原始密钥并保护好管理机和管理员账号。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.12/install.sh -o /root/install.sh && bash /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.13/install.sh -o /root/install.sh && bash /root/install.sh
 ```
 
 1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
@@ -56,7 +56,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.12` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.13` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
 
 ## 开发资料
 

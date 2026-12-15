@@ -25,6 +25,8 @@ const SettingsPage = lazy(() =>
   import("@/pages/SettingsPage").then((mod) => ({ default: mod.SettingsPage }))
 )
 
+const SubscriptionsPage = lazy(() => import("@/pages/SubscriptionsPage"))
+
 export function App() {
   return (
     <TooltipProvider>
@@ -44,6 +46,11 @@ export function App() {
               <Route path="/lines" element={<LinesPage />} />
               <Route path="/exits" element={<ExitsPage />} />
               <Route path="/forwards" element={<ForwardsPage />} />
+              <Route path="/subscriptions" element={<SubscriptionsPage key="subscriptions" section="subscriptions" />} />
+              <Route path="/subscriptions/rules" element={<SubscriptionsPage key="rules" section="rules" />} />
+              <Route path="/subscriptions/policies" element={<SubscriptionsPage key="policies" section="policies" />} />
+              <Route path="/subscriptions/sets" element={<SubscriptionsPage key="sets" section="sets" />} />
+              <Route path="/subscriptions/templates" element={<SubscriptionsPage key="templates" section="templates" />} />
               <Route path="/latency" element={<LatencyPage />} />
               <Route path="/logs" element={<LogsPage />} />
               <Route path="/settings" element={<SettingsPage />} />

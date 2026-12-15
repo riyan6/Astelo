@@ -42,6 +42,7 @@ type Exit struct {
 	Group    string `json:"compatGroup"`
 }
 type Rule struct {
+	Name       string   `json:"name,omitempty"`
 	ProfileID  string   `json:"profileId,omitempty"`
 	ProfileIDs []string `json:"profileIds,omitempty"`
 	ID         string   `json:"id"`
@@ -87,9 +88,9 @@ func (t tx) backup() Backup {
 		check(r.Scan(&x.ID, &x.Name, &x.Region, &x.Provider, &x.Host, &x.Expires, &x.Remark, &x.Port, &x.Protocol, &x.IPType, &x.Group))
 		b.Exits = append(b.Exits, x)
 	})
-	t.each("select id,line_id,exit_id,port,enabled,remark,compat_group from rules order by rowid", nil, func(r *sql.Rows) {
+	t.each("select id,line_id,exit_id,port,enabled,remark,compat_group,name from rules order by rowid", nil, func(r *sql.Rows) {
 		var a Rule
-		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group))
+		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group, &a.Name))
 		b.Rules = append(b.Rules, a)
 	})
 	byRule := map[string]*Rule{}
@@ -308,6 +309,13 @@ const (
 func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	require(protocol.ID.MatchString(a.ID) && a.Enabled != nil && a.Port > 0 && a.Port <= 65535, "规则编号、启用状态或端口无效")
 	a.Remark = clean(a.Remark, 500)
+	a.Name = clean(a.Name, 100)
+	if a.Name == "" && old != nil {
+		a.Name = old.Name
+	}
+	if a.Name == "" {
+		a.Name = fmt.Sprintf("转发 %d", a.Port)
+	}
 	a.Group = strings.ToLower(strings.TrimSpace(a.Group))
 	var host, group, proto, sig, lineType, exitType string
 	var fixed int
@@ -369,7 +377,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 		require(n < 256, "规则数超限")
 	}
 	if old == nil {
-		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group) values(?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group)
+		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group,name) values(?,?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name)
 	} else {
 		// 切换接口和编辑表单共用此处。不同落地编号可能指向同一端点。
 		changedTarget := old.Exit != a.Exit && t.scan(`select 1 from exits a join exits b
@@ -385,7 +393,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 			changedTarget = next.Host != prev.Host || next.Port != prev.Port
 		}
 		disconnect := *old.Enabled && (!*a.Enabled || old.Port != a.Port || changedTarget)
-		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, disconnect, a.ID)
+		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,name=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name, disconnect, a.ID)
 	}
 
 	if profiled {

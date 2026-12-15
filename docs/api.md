@@ -17,9 +17,20 @@
 |GET /logs|可选 beforeId、limit、action、q，按 ID 倒序，每次最多 200 条|
 |GET /backup|schemaVersion 2、lines、exits、rules，仅业务字段|
 |POST /restore/validate、POST /restore|仅空配置允许，预检回滚，正式恢复重做校验|
-|GET /latency/matrix|可选 lineId，返回 items、serverTime、revision|
-|GET /latency/history|lineId、exitId、range 必填，范围 1h、24h、7d|
+|GET /latency/matrix|可选 lineId，返回 items、serverTime、revision；实际协议端口的样本有独立 profileId|
+|GET /latency/history|lineId、exitId、range 必填，范围 1h、24h、7d；指定 profileId 可查协议端点|
 |POST /latency/refresh，GET /latency/refresh/{id}|空对象刷新全部，也可指定 lineId，任务有效期 60 秒|
+|GET /clash，PUT /clash|查询或保存订阅管理配置（JSON，最大 1 MiB）|
+|GET、POST、DELETE /clash/links/{id}|读取、生成/重置或停用订阅链接|
+
+## Clash / Mihomo 订阅
+
+- 管理员在「配置模板」填写 YAML 开头，再组合启用的转发、策略组和规则。支持 Shadowsocks 与 Vless REALITY Vision。策略组与规则保留配置顺序，最后自动加入 MATCH。保存后可直接复制订阅 URL，不显示文件正文。
+- `GET /api/v1/clash` 返回 revision、library、nodes 和 links。PUT 同接口提交 revision 与完整 library；版本冲突返回 409，重新读取后编辑。提交 origin 和 CSRF 与其他管理写入一致。
+- `GET /api/v1/clash/links/{id}` 返回相对 path。首次创建订阅自动创建链接。POST 传空对象会生成新 URL 并让旧 URL 立即失效；DELETE 停用，返回 204。
+- 客户端直接 GET `/clash/{token}.yaml`，无需管理员登录。请求会使用已保存的模板原文、当前启用的转发和正在选择的落地协议生成 YAML。订阅节点地址为对外入口地址和端口，禁用的转发不输出。规则集由客户端按配置更新，主控不请求其 URL。
+- URL 本身就是读取权限，只分享给订阅使用者；失效链接返回 404。主控不记录 URL 或 YAML 内容。若反向代理开启访问日志，请不要记录 `/clash/` 下的请求路径或应答体。使用现有 HTTPS 域名，不需要从公网开放 Go 服务的端口。
+- 有订阅配置时请保留数据库和原签名密钥备份（不含在 JSON 业务备份里）。升级只涉及主控，Agent 和现有转发规则不变。
 
 ## 写入约定
 
@@ -39,7 +50,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 仅支持强制切换，旧客户端可继续传 `mode: "force"`；显式传 `smooth` 将返回 422，防止旧客户端误断连接。编辑转发规则或修改共享落地主机、端口也会断开受影响规则的现有连接。仅更名或切换到相同主机和端口不触发断开。相同目标通常不产生新版本，旧库首次补签除外。停用规则只保存。202 表示等待执行，必须检查 operationId、对应线路最新版本、runtime、在线状态和 appliedListeners。200 saved 或 unchanged 表示配置保存或无变化。部分成功时检查 deliveries 中每个 errorCode。Agent 确认只能证明本地采用了路由，目标可达性和客户端认证另行验证。
 
-资产共有 id、name、region、host、provider、expires、remark。线路可选固定入口映射。落地另有 port、protocol。规则写入 id、lineId、port、exitId、enabled、remark、profileId、profileIds。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
+资产共有 id、name、region、host、provider、expires、remark。线路可选固定入口映射。落地另有 port、protocol。规则写入 id、name、lineId、port、exitId、enabled、remark、profileId、profileIds。不传 name 兼容旧调用，保留原名或使用「转发 监听端口」。ID 和组标识使用 1–64 位英文字母、数字、下划线或连字符。组转为小写。agent、endpointRev、运行状态与流量均不可写。未采集的连接数和速率由页面显示横线。旧备份仅在迁移入口忽略运行字段和日志，需要先给所有 TCP 落地和规则补上正确的 compatGroup。
 
 ## 复制 Agent 命令
 
@@ -94,6 +105,6 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 lineStates 的 appliedListeners 为 null 表示尚未确认，空数组表示确认无监听。每条监听自身包含确认时的 host 和 targetPort。runtime 为 unknown、degraded 或 ready。离线时 lastSeen 和历史快照仍可显示。retirementPending 表示需要确认旧机隔离。
 
-历史返回 summary 和 points。1h 为 60 个分钟桶，24h 为 96 个 15 分钟桶，7d 为 84 个 120 分钟桶。抖动为相邻成功值绝对差的平均。失败率分子为 timeout、refused、unreachable，分母加上 ok。dns_error、blocked、local_error 排除，缺测不补值。0 是真实结果。手动刷新只更新最新值，管理端不拨号。
+入口 Agent 继续使用原有采样格式。管理端为启用规则补充实际活跃的落地协议端点，只有同地址同端口的节点历史可复用。未启用的候选不会因被选为备选而新增探测。历史返回 summary 和 points。1h 为 60 个分钟桶，24h 为 96 个 15 分钟桶，7d 为 84 个 120 分钟桶。抖动为相邻成功值绝对差的平均。失败率分子为 timeout、refused、unreachable，分母加上 ok。dns_error、blocked、local_error 排除，缺测不补值。0 是真实结果。手动刷新只更新最新值，管理端不拨号。
 
 错误体含 code、message、requestId。典型状态包括 400 格式错误、401 未登录、403 来源或 CSRF 错误、409 冲突或尚未撤下、412 版本变化、422 分组或业务校验失败、428 缺少写入前提、429 限频、503 数据库忙。

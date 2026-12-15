@@ -1,9 +1,11 @@
 import { useEffect, useState, useSyncExternalStore } from "react"
 import { api, type Line, type ExitNode } from "./network"
+import type { Target } from "./profile-targets"
 import { toast } from "sonner"
 type Reading = {
   lineId: string
   exitId: string
+  profileId?: string
   endpointRev: number
   delayMs: number | null
   status: string
@@ -81,10 +83,16 @@ export async function refreshSamples() {
     toast.error(String(e))
   }
 }
-export function latency(line: Line, x: ExitNode, m: Matrix) {
-  return m.items.find(
-    (r) => r.lineId === line.id && r.exitId === x.id && r.endpointRev === x.endpointRev,
-  )
+export function latency(line: Line, x: ExitNode | Target, m: Matrix) {
+  let result: Reading | undefined
+  for (const r of m.items) {
+    if (r.lineId !== line.id || r.exitId !== x.id) continue
+    const matches = r.profileId
+      ? "profileId" in x && r.profileId === x.profileId && r.endpointRev === x.profileEndpointRev
+      : r.endpointRev === x.endpointRev
+    if (matches && (!result || (r.measuredAt ?? 0) > (result.measuredAt ?? 0))) result = r
+  }
+  return result
 }
 export function latencyText(v: Reading | number | null | undefined) {
   if (typeof v === "number") return v.toFixed(1) + " ms"
@@ -100,16 +108,16 @@ export function latencyText(v: Reading | number | null | undefined) {
   const label = v.delayMs === null ? (labels[v.status] ?? "—") : v.delayMs.toFixed(1) + " ms"
   return v.stale ? "过期 " + label + " " + new Date(v.measuredAt!).toLocaleString() : label
 }
-export function useTrend(line: Line | undefined, exit: ExitNode | undefined, hours: number, m: Matrix) {
-  const url =
-    line && exit?.endpointRev
-      ? "latency/history?lineId=" +
-        line.id +
-        "&exitId=" +
-        exit.id +
-        "&range=" +
-        (hours === 168 ? "7d" : hours + "h")
-      : ""
+export function useTrend(line: Line | undefined, exit: ExitNode | Target | undefined, hours: number, m: Matrix) {
+  const reading = line && exit ? latency(line, exit, m) : undefined
+  const profileId = reading?.profileId
+  const endpointRev = reading?.endpointRev
+  const url = line && exit && (endpointRev || exit.endpointRev)
+    ? "latency/history?" + new URLSearchParams({
+        lineId: line.id, exitId: exit.id, range: hours === 168 ? "7d" : hours + "h",
+        ...(profileId ? { profileId } : {}),
+      })
+    : ""
   const [result, setResult] = useState<{ url: string; data?: Trend; error?: string }>()
   useEffect(() => {
     let alive = true
@@ -124,6 +132,6 @@ export function useTrend(line: Line | undefined, exit: ExitNode | undefined, hou
     return () => {
       alive = false
     }
-  }, [url, m.serverTime, exit?.endpointRev])
+  }, [url, m.serverTime, endpointRev])
   return result?.url === url ? result : undefined
 }

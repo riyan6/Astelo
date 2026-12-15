@@ -15,7 +15,7 @@ func (t tx) targetsFor(uid string) []protocol.Target {
 	if uid != "" {
 		services = t.support(uid)
 	}
-	out := []protocol.Target{}
+	out := t.profileTargetsFor(uid, services)
 	t.each("select uid,id,endpoint_rev,host,port,signature,coalesce(local_line_uid,'') from exits where protocol='TCP' order by id", nil, func(r *sql.Rows) {
 		var a protocol.Target
 		check(r.Scan(&a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
@@ -23,6 +23,29 @@ func (t tx) targetsFor(uid string) []protocol.Target {
 			return
 		}
 		out = append(out, a)
+	})
+	return out
+}
+
+// 仍使用旧版 Agent 的签名目录格式，只在所属入口补测已启用转发的实际协议端点。
+func (t tx) profileTargetsFor(uid string, support localSupport) []protocol.Target {
+	out := []protocol.Target{}
+	if uid == "" {
+		return out
+	}
+	t.each(`select p.id, x.id, p.endpoint_rev, p.host, p.port, p.signature, coalesce(p.local_line_uid,'')
+ from lines l join rules r on r.line_id=l.id and r.enabled
+ join rule_profiles rp on rp.rule_id=r.id and rp.position=0
+ join exit_profiles p on p.id=rp.profile_id
+ join exits x on x.id=p.exit_id and x.id=r.exit_id and x.protocol='TCP'
+ where l.uid=? and (p.host<>x.host or p.port<>x.port or x.signature='' or
+   coalesce(p.local_line_uid,'')<>coalesce(x.local_line_uid,''))
+ group by p.id order by min(r.port)`, []any{uid}, func(r *sql.Rows) {
+		var a protocol.Target
+		check(r.Scan(&a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
+		if serviceAllowed(uid, support, a) {
+			out = append(out, a)
+		}
 	})
 	return out
 }
@@ -60,7 +83,7 @@ func (s *Server) Binding(action, line string) (M, error) {
 		case "confirm-retired":
 			require(t.exec("update retired_bindings set confirmed_at=? where line_uid=? and confirmed_at is null", now(), uid) == 1, "没有待确认退役记录")
 			t.supersede(uid)
-			for _, table := range []string{"samples", "latest", "refresh_lines"} {
+			for _, table := range []string{"samples", "latest", "profile_samples", "profile_latest", "refresh_lines"} {
 				t.exec("delete from "+table+" where line_uid=?", uid)
 			}
 		default:

@@ -102,7 +102,19 @@ func Open(file string) (*Server, error) {
 		case 5:
 			t.exec(migrations.Profiles)
 			fallthrough
+		case 6:
+			t.exec(migrations.Clash)
+			fallthrough
+		case 7:
+			t.exec(migrations.ForwardNamesLatency)
+			fallthrough
 		case migrations.Version:
+			t.exec("select name from rules limit 0")
+			t.exec("select profile_id,endpoint_rev from profile_latest limit 0")
+			t.exec("select profile_id,minute from profile_samples limit 0")
+			t.exec("select revision,payload from clash_config limit 0")
+			t.exec("select subscription_id,token_hash from clash_links limit 0")
+			t.exec("select rule_id,id from clash_routes limit 0")
 			t.exec("select profile_id from rule_profiles limit 0")
 			t.exec("select entry_host,entry_port,listen_port,type from line_mappings limit 0")
 			t.exec("select panel_enrolled from agents limit 0")
@@ -194,6 +206,7 @@ func (s *Server) Cleanup() {
 		t.exec("delete from idempotency where expires_at<=?", now())
 		t.exec("delete from refresh_jobs where expires_at<?", now()-86400000)
 		t.exec("delete from samples where (line_uid,exit_uid,endpoint_rev,minute) in (select line_uid,exit_uid,endpoint_rev,minute from samples where minute<? limit 2000)", now()/60000-10080)
+		t.exec("delete from profile_samples where (line_uid,profile_id,endpoint_rev,minute) in (select line_uid,profile_id,endpoint_rev,minute from profile_samples where minute<? limit 2000)", now()/60000-10080)
 	}); e != nil {
 		log.Print("cleanup: ", e)
 	}

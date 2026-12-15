@@ -23,6 +23,7 @@ const cookieName = "__Host-astral"
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("/clash/", s.clashYAML)
 	mux.HandleFunc("/api/", s.api)
 	mux.HandleFunc("/agent/", s.api)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
@@ -64,6 +65,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		limit = 128 << 10
 	} else if path == "restore" || path == "restore/validate" || path == "exits/import" {
 		limit = 5 << 20
+	} else if path == "clash" {
+		limit = 1 << 20
 	}
 	b, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	if err != nil {
@@ -100,11 +103,18 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				status = 204
 			case "GET network":
 				body = t.network()
+			case "GET clash":
+				body = t.clashView()
+			case "PUT clash":
+				body = t.saveClash(b)
 			case "GET logs":
 				body = t.logs(r)
 			case "GET backup":
 				if t.scan("select 1 from exit_profiles limit 1", nil, new(int)) {
 					fail(409, "DATABASE_BACKUP_REQUIRED", "含落地协议，请改用数据库备份并保留原签名密钥；JSON 不包含协议凭据")
+				}
+				if t.scan("select 1 from clash_config where payload is not null", nil, new(int)) {
+					fail(409, "DATABASE_BACKUP_REQUIRED", "含 Clash 订阅配置，请备份数据库与原签名密钥")
 				}
 				body = t.backup()
 				if len(encode(body)) > 5<<20 {
@@ -114,6 +124,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				body = t.restore(b, true)
 			default:
 				switch {
+				case strings.HasPrefix(path, "clash/links/"):
+					status, body = t.clashLink(strings.TrimPrefix(path, "clash/links/"), r.Method)
 				case r.Method == "POST" && strings.HasPrefix(path, "lines/") && strings.HasSuffix(path, "/enrollment"):
 					line := strings.TrimSuffix(strings.TrimPrefix(path, "lines/"), "/enrollment")
 					body = t.enrollment(line, r.Header.Get("If-Match"), b)

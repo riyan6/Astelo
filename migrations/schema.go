@@ -20,4 +20,10 @@ var MultiEntry string
 //go:embed 006_profiles.sql
 var Profiles string
 
-const Version = 6
+//go:embed 007_clash.sql
+var Clash string
+
+//go:embed 008_forward_names_latency.sql
+var ForwardNamesLatency string
+
+const Version = 8

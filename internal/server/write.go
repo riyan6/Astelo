@@ -146,6 +146,9 @@ func (t tx) mutate(method, path string, b []byte) M {
 			t.reserved(func(_, _ string, r protocol.Route) bool { return strings.EqualFold(id, r.ID) })
 			catalog = true
 		}
+		if kind == "rules" {
+			catalog = t.scan("select 1 from rules r join rule_profiles rp on rp.rule_id=r.id and rp.position=0 where r.id=? and r.enabled", []any{id}, new(int))
+		}
 		if kind == "lines" {
 			if t.scan("select 1 from exit_profiles p join lines l on p.local_line_uid=l.uid where l.id=?", []any{id}, new(int)) {
 				fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机协议")
@@ -292,6 +295,10 @@ func (t tx) mutate(method, path string, b []byte) M {
 			fail(404, "NOT_FOUND", "接口不存在")
 		}
 		catalog = t.rule(a, old, ruleAction)
+		if (a.ProfileID != "" || old != nil && old.ProfileID != "") &&
+			(old == nil && *a.Enabled || old != nil && (*old.Enabled != *a.Enabled || *a.Enabled && (old.ProfileID != a.ProfileID || old.Line != a.Line))) {
+			catalog = true
+		}
 		detail = fmt.Sprintf("%s %s :%d → %s", a.ID, a.Line, a.Port, a.Exit)
 		if old != nil {
 			detail += " 原落地 " + old.Exit

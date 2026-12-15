@@ -34,6 +34,7 @@ type profile struct {
 type profileSummary struct {
 	profile
 	ID         string `json:"id"`
+	Rev        int64  `json:"endpointRev"`
 	Match      string `json:"matchKey"`
 	LocalLine  string `json:"localLineId,omitempty"`
 	LocalReady *bool  `json:"localReady,omitempty"`
@@ -137,7 +138,7 @@ func (t tx) profiles() map[string][]profileSummary {
 		var b []byte
 		check(r.Scan(profileDest(&a, &b)...))
 		p := t.openProfile(a, b)
-		s := profileSummary{profile: p, ID: a.UID, Match: t.matchKey(p)}
+		s := profileSummary{profile: p, ID: a.UID, Rev: a.Rev, Match: t.matchKey(p)}
 		s.Password, s.UUID = "", ""
 		if a.LocalLine != "" {
 			t.scan("select id from lines where uid=?", []any{a.LocalLine}, &s.LocalLine)

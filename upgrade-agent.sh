@@ -2,7 +2,7 @@
 # Only the entry Agent. Never replace credentials or replay state.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.12
+tag=v0.1.0-beta.13
 base=/opt/astelo
 service=astelo-agent
 config=/etc/astelo-agent/config.json

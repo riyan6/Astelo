@@ -2,20 +2,20 @@ import type { ExitNode, Line, ForwardRule } from "./network"
 import type { Protocol } from "./exit-profiles"
 
 export type SavedProfile = {
-  id: string; name: string; host: string; port: number; protocol: Protocol; matchKey: string
+  id: string; name: string; host: string; port: number; protocol: Protocol; matchKey: string; endpointRev: number
   method?: string; publicKey?: string; sni?: string; shortId?: string; fingerprint?: string; spiderX?: string
   localLineId?: string; localReady?: boolean
 }
 
-export type Target = ExitNode & { profileId: string; profileName: string; profileType?: Protocol; matchKey?: string; publicKey?: string }
+export type Target = ExitNode & { profileId: string; profileName: string; profileType?: Protocol; profileEndpointRev?: number; matchKey?: string; publicKey?: string }
 
 export function targets(exits: ExitNode[]): Target[] {
   return exits.flatMap(x => (x.profiles ?? []).map((p, i) => ({
     ...x, profileId: p.id, profileName: p.name || "配置 " + (i + 1),
-    host: p.host, port: p.port, profileType: p.protocol, matchKey: p.matchKey, publicKey: p.publicKey,
+    host: p.host, port: p.port, profileType: p.protocol, profileEndpointRev: p.endpointRev, matchKey: p.matchKey, publicKey: p.publicKey,
     localLineId: p.localLineId, localReady: p.localReady,
-    // 延迟矩阵测的是节点默认端点，不复用到另一个地址或端口。
-    endpointRev: x.host === p.host && x.port === p.port ? x.endpointRev : undefined,
+    // 只有探测地址及端口完全一致时，才可复用节点默认端点的历史。
+    endpointRev: x.host === p.host && x.port === p.port && x.localLineId === p.localLineId ? x.endpointRev : undefined,
   })))
 }
 

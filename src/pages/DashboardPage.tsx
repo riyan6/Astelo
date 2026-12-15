@@ -24,7 +24,7 @@ import { Button } from "@/components/ui/button"
 import { latency, latencyText, useSampleTime, useTrend } from "@/lib/latency"
 import "./dashboard.css"
 
-function NodeBadges({ port, protocol }: { port?: number; protocol: string }) {
+function NodeBadges({ port, protocol }: { port?: number; protocol?: string }) {
   return (
     <span className="topology-badges">
       <Badge variant="outline" className="topology-port">
@@ -219,12 +219,17 @@ export function DashboardPage() {
           : graphNodes.find(n => n.profileId === (rule.profileId ?? "legacy:" + rule.exitId))
         if (!node) return []
         const port = applied?.port ?? rule.port
+        const isProfile = !node.profileId.startsWith("legacy:")
+        const sameEndpoint = applied && applied.host === node.host && applied.targetPort === node.port
+        const sameProfile = sameEndpoint && isProfile && applied.endpointRev === node.profileEndpointRev
+        const sameLegacy = sameEndpoint && !isProfile && applied.endpointRev === node.endpointRev
         const exit = applied
           ? {
               ...node,
               host: applied.host,
               port: applied.targetPort,
-              endpointRev: applied.host === node.host && applied.targetPort === node.port ? node.endpointRev : undefined,
+              endpointRev: sameProfile || sameLegacy ? node.endpointRev : undefined,
+              profileEndpointRev: sameProfile ? node.profileEndpointRev : undefined,
             }
           : node
         const dormant =
@@ -342,8 +347,9 @@ export function DashboardPage() {
       rule && !rule.pending && time.revision === revision
         ? latency(line, rule.exit, time)
         : undefined
-    const text = rule?.pending ? rule.status : value?.stale ? "已过期" : latencyText(value)
-    const description = rule?.pending ? text : "入口到落地 TCP 延迟：" + latencyText(value)
+    const text = rule?.pending ? rule.status : !value?.measuredAt ? "未测量" : value.stale ? "已过期" : latencyText(value)
+    const description = rule?.pending ? text :
+      `入口到落地端口 ${rule?.exit.port} TCP 延迟：${value?.measuredAt ? latencyText(value) : "未测量"}`
     const trend =
       hovered?.source === id && !value?.stale && value && trendData
         ? trendData.points
@@ -397,7 +403,7 @@ export function DashboardPage() {
         <div className="topology-toolbar">
           <h2 className="text-base font-semibold">线路拓扑</h2>
           <span className="topology-counts">
-            {lines.length} 入口 · {nodes.length} 落地
+            {sources.filter(s => s.rule).length} 转发 · {nodes.length} 落地
           </span>
           <div className="ml-auto flex gap-1">
             {hasGraph && (
@@ -534,7 +540,6 @@ export function DashboardPage() {
                 <div className="topology-column">
                   {sources.map(({ line, rule }, id) => {
                     const style = { top: `${lineY[id]}%` }
-                    const protocol = rule?.profileId ? proxyProtocolLabel(rule.exit.profileType) : ""
                     const entry = ingressParts(line, rule?.port)
                     if (!rule) {
                       const configured = rules.some((item) => item.lineId === line.id)
@@ -547,10 +552,10 @@ export function DashboardPage() {
                         >
                           <span className="topology-heading">
                             <NodeFlag region={line.region} className="topology-flag" />
-                            <span className="truncate">{line.name}</span>
+                            <span className="truncate">{line.region} · 未配置转发</span>
                             <ArrowUpRightIcon />
                           </span>
-                          <NodeBadges port={entry.port} protocol={protocol} />
+                          <NodeBadges port={entry.port} />
                           <small>{configured ? "暂无确认监听" : "配置转发"}</small>
                         </Link>
                       )
@@ -560,12 +565,11 @@ export function DashboardPage() {
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
                         title={rule.failure || (hideIP
-                          ? `${protocol || "未选择落地协议"} · ${line.region} · ${line.name} → ${rule.exit.name}`
-                          : `${protocol || "未选择落地协议"} · ${line.region} · ${line.name} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`)}
+                          ? `${rule.name} · ${line.region} → ${rule.exit.name}`
+                          : `${rule.name} · ${line.region} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`)}
                         aria-label={[
                           line.region,
-                          protocol || "未选择落地协议",
-                          line.name,
+                          rule.name,
                           hideIP ? `入口端口 ${entry.port}` : rule.address,
                           rule.status,
                           rule.failure,
@@ -579,7 +583,7 @@ export function DashboardPage() {
                         disabled={
                           busy ||
                           !rule.enabled ||
-                          !protocol ||
+                          !allowed.get(rule.id)?.length ||
                           (destination !== null && !eligible(rule, exits[destination]))
                         }
                         data-linked={highlight.destination === targets[id]}
@@ -596,10 +600,10 @@ export function DashboardPage() {
                       >
                         <span className="topology-heading">
                           <NodeFlag region={line.region} className="topology-flag" />
-                          <span className="truncate">{line.name}</span>
+                          <span className="truncate">{rule.name}</span>
                           {rule.status && <small className="topology-note">{rule.status}</small>}
                         </span>
-                        <NodeBadges port={entry.port} protocol={protocol} />
+                        <NodeBadges port={entry.port} />
                       </button>
                     )
                   })}
@@ -699,13 +703,13 @@ export function DashboardPage() {
           {lines.length > 0 && exits.length > 0 && (
             <div className="topology-hint" aria-live="polite">
               {source !== null
-                ? `${sources[source].line.name}${hideIP ? "" : " " + sources[source].rule?.address} · 仅可切换已选落地，换址将断开当前连接`
+                ? `${sources[source].rule?.name}${hideIP ? "" : " " + sources[source].rule?.address} · 仅可切换已选落地，换址将断开当前连接`
                 : destination !== null
-                  ? `${exits[destination].name} · 选择已绑定入口，换址将断开当前连接`
+                  ? `${exits[destination].name} · 选择已绑定的转发，换址将断开当前连接`
                   : sources.some((s) => s.rule)
                     ? sources.some(({ rule }) => rule && !rule.profileId)
                       ? "未绑定协议的规则请先在转发管理中选择落地协议"
-                      : "点击入口线路，再选择已绑定的落地协议"
+                      : "点击转发，再选择已绑定的落地协议"
                     : "点击入口线路配置转发规则"}
               {source !== null && differentKeys(allowed.get(sources[source].rule!.id) ?? []) && (
                 <span className="text-amber-600">公钥不同，原客户端配置可能连不上</span>

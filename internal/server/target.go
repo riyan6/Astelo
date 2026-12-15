@@ -15,7 +15,11 @@ func (s *Server) SetSigningKey(pub ed25519.PublicKey, key ed25519.PrivateKey) er
 		return errors.New("invalid signing credential or publicKey mismatch")
 	}
 	// 在接收请求之前检查数据库与原密钥是否成对，拒绝部分解密或静默重置。
-	if err := s.transact(func(t tx) { t.signingKey = key; t.profiles() }); err != nil {
+	if err := s.transact(func(t tx) {
+		t.signingKey = key
+		t.profiles()
+		t.clashState()
+	}); err != nil {
 		return err
 	}
 	s.signingKey = bytes.Clone(key)

@@ -46,9 +46,9 @@ export function LineRules({ line, onClose }: { line: Line; onClose: () => void }
                       onClick={() => setSelected(r.id)}
                     >
                       <span className="min-w-0">
-                        <span className="block truncate font-medium">{ingress(line, r.port)} → {exit?.name ?? r.exitId}</span>
+                        <span className="block truncate font-medium">{r.name} → {exit?.name ?? r.exitId}</span>
                         <span className="block truncate text-xs text-muted-foreground">
-                          监听 :{r.port} · {exit && endpoint(exit.host, exit.port)}{r.remark && " · " + r.remark}
+                          {ingress(line, r.port)} · 监听 :{r.port} · {exit && endpoint(exit.host, exit.port)}{r.remark && " · " + r.remark}
                         </span>
                       </span>
                       <span className="max-w-[40%] break-all text-right"><LineStatus rule={r} /></span>
@@ -160,6 +160,7 @@ function FirstRule({ line, onCreated }: { line: Line; onCreated?: () => void }) 
   const { exits, busy, revision, saveRule, storageError } = useNetwork()
   const [rev] = useState(revision)
   const [port, setPort] = useState("")
+  const [name, setName] = useState("")
   const [ids, setIds] = useState<string[]>([])
   const [error, setError] = useState("")
   const options = targets(exits)
@@ -169,9 +170,10 @@ function FirstRule({ line, onCreated }: { line: Line; onCreated?: () => void }) 
   async function create(event: FormEvent) {
     event.preventDefault()
     if (!exit || busy || issue) return
+    if (!name.trim()) return setError("请输入转发名称")
     try {
       await saveRule({
-        id: newId(), lineId: line.id, port: line.listenPort || Number(port), exitId: exit.id,
+        id: newId(), name: name.trim(), lineId: line.id, port: line.listenPort || Number(port), exitId: exit.id,
         enabled: true, profileId: exit.profileId, profileIds: ids, remark: "",
       }, rev, false)
       onCreated?.()
@@ -182,6 +184,9 @@ function FirstRule({ line, onCreated }: { line: Line; onCreated?: () => void }) 
   return (
     <form className="grid gap-3 p-4" onSubmit={create}>
       <h3 className="font-medium">新增首条转发</h3>
+      <Label htmlFor="first-rule-name">转发名称</Label>
+      <Input id="first-rule-name" required maxLength={100} value={name} placeholder="例如 香港日常"
+        onChange={(e) => { setName(e.target.value); setError("") }} />
       <Label htmlFor="first-listener">监听端口</Label>
       <Input id="first-listener" required type="number" min={1} max={65535} readOnly={!!line.listenPort}
         value={line.listenPort || port} onChange={(e) => setPort(e.target.value)} />

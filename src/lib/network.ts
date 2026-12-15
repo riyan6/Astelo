@@ -101,6 +101,7 @@ export type ExitNode = Asset & {
 }
 export type ForwardRule = {
   id: string
+  name: string
   lineId: string
   exitId: string
   port: number

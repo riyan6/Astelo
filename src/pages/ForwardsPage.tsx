@@ -47,6 +47,7 @@ export function ForwardsPage() {
     entries.find((m) => !occupied(m.listenPort))?.listenPort ?? entries[0]?.listenPort
   const conflict = !!fixedPort && occupied(fixedPort)
   const portTaken = localPortConflict(exits, lineId, fixedPort ?? Number(port))
+  const [name, setName] = React.useState("")
   const [remark, setRemark] = React.useState("")
   const [error, setError] = React.useState("")
 
@@ -74,6 +75,7 @@ export function ForwardsPage() {
     setEditing(rule ?? null)
     setLineId(rule?.lineId ?? lineFilter)
     setPort(rule ? String(rule.port) : "")
+    setName(rule?.name ?? "")
     setRemark(rule?.remark ?? "")
     setError("")
     setOpen(true)
@@ -81,6 +83,7 @@ export function ForwardsPage() {
 
   async function save(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    if (!name.trim()) return setError("请输入转发名称")
     const numericPort = fixedPort ?? Number(port)
     if (portTaken) return setError("监听端口与本机落地冲突")
     if (!selectedLine || !selected || issue) {
@@ -109,6 +112,7 @@ export function ForwardsPage() {
       await saveRule(
         {
           id: editing?.id ?? newId(),
+          name: name.trim(),
           lineId,
           exitId: selected.id,
           profileId: selected.profileId,
@@ -159,7 +163,7 @@ export function ForwardsPage() {
       (!status || (status === "enabled") === rule.enabled) &&
       (!term ||
         [
-          rule.id,
+          rule.name,
           line?.name,
           line && endpoint(line.host, rule.port),
           line && ingress(line, rule.port),
@@ -239,7 +243,7 @@ export function ForwardsPage() {
             <SearchIcon className="absolute top-2.5 left-3 size-4 text-muted-foreground" />
             <Input
               className="h-9 pl-9"
-              placeholder="搜索线路、节点、地址或端口"
+              placeholder="搜索转发名称、线路、节点、地址或端口"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               aria-label="搜索转发规则"
@@ -327,7 +331,8 @@ export function ForwardsPage() {
             <Table className="text-[13px] tabular-nums [&_td]:py-1.5">
               <TableHeader className="bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
                 <TableRow>
-                  <TableHead className="pl-4">入口线路</TableHead>
+                  <TableHead className="pl-4">转发名称</TableHead>
+                  <TableHead>入口线路</TableHead>
                   <TableHead>入口地址</TableHead>
                   <TableHead>入口端口</TableHead>
                   <TableHead>监听端口</TableHead>
@@ -338,7 +343,6 @@ export function ForwardsPage() {
                   <TableHead>协议</TableHead>
                   <TableHead>候选数</TableHead>
                   <TableHead>备注</TableHead>
-                  <TableHead>规则编号</TableHead>
                   <TableHead className="sticky right-0 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
                 </TableRow>
               </TableHeader>
@@ -350,7 +354,8 @@ export function ForwardsPage() {
                   const host = mapped ? mapped.entryHost : line?.host
                   return (
                     <TableRow key={rule.id}>
-                      <TableCell className="max-w-40 truncate pl-4 font-medium" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
+                      <TableCell className="max-w-48 truncate pl-4 font-medium" title={rule.name}>{rule.name}</TableCell>
+                      <TableCell className="max-w-40 truncate" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
                       <TableCell className="max-w-48 truncate" title={host}>{host || "—"}</TableCell>
                       <TableCell>{mapped ? mapped.entryPort : rule.port}</TableCell>
                       <TableCell title={line && endpoint(line.host, rule.port)}>{rule.port}</TableCell>
@@ -361,7 +366,6 @@ export function ForwardsPage() {
                       <TableCell>{options.find(x => x.profileId === rule.profileId)?.profileType || "—"}</TableCell>
                       <TableCell>{rule.profileIds?.length ?? "待选择"}</TableCell>
                       <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
-                      <TableCell className="max-w-32 truncate font-mono text-xs text-muted-foreground" title={rule.id}>{rule.id}</TableCell>
                       <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
                     </TableRow>
                   )
@@ -382,6 +386,11 @@ export function ForwardsPage() {
             onSubmit={save}
             className="flex flex-1 flex-col gap-5 overflow-y-auto p-4"
           >
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="forward-name">转发名称</Label>
+              <Input id="forward-name" required maxLength={100} value={name} placeholder="例如 香港日常"
+                onChange={(e) => { setName(e.target.value); setError("") }} />
+            </div>
             <div className="flex flex-col gap-2">
               <Label htmlFor="forward-line">入口线路</Label>
               <select
