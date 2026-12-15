@@ -29,7 +29,6 @@ type clashChoice struct {
 // 只读取启用的、已配置协议的转发。始终使用入站对外映射，不将落地地址或监听端口交给客户端。
 func (t tx) clashChoices() []clashChoice {
 	list := []clashChoice{}
-	names := map[string]bool{}
 	t.each(`select cr.id, r.name, coalesce(m.entry_host,l.host), coalesce(m.entry_port,r.port), p.id
  from rules r join clash_routes cr on cr.rule_id=r.id join lines l on l.id=r.line_id
  left join line_mappings m on m.id=l.id and m.listen_port=r.port
@@ -42,12 +41,7 @@ func (t tx) clashChoices() []clashChoice {
 		if protocol.Host(n.host) == "" || n.port <= 0 || n.port > 65535 {
 			return
 		}
-		label = strings.ReplaceAll(label, ",", "，")
-		n.Name = fmt.Sprintf("%s · %d", label, n.port)
-		if names[n.Name] {
-			n.Name = fmt.Sprintf("%s · %s", n.Name, n.ID)
-		}
-		names[n.Name] = true
+		n.Name = strings.ReplaceAll(label, ",", "，")
 		n.Detail = protocol.Address(n.host, n.port)
 		list = append(list, n)
 	})
@@ -111,6 +105,18 @@ func (t tx) saveClash(raw []byte) M {
 	available := map[string]clashChoice{}
 	for _, route := range t.clashChoices() {
 		available[route.ID] = route
+	}
+	oldPolicies := make(map[string]clashPolicy)
+	for _, p := range prior.Library.Policies {
+		oldPolicies[p.ID] = p
+	}
+	for _, p := range next.Library.Policies {
+		for _, member := range p.Members {
+			if id, node := strings.CutPrefix(member, "node:"); node {
+				// 允许保留已失效的旧引用，但不能新加一个不存在的转发。
+				require(available[id].ID != "" || slices.Contains(oldPolicies[p.ID].Members, member), "成员转发已停用或缺少落地协议，请重新选择")
+			}
+		}
 	}
 	for _, s := range next.Library.Subscriptions {
 		old, exists := was[s.ID]
@@ -231,30 +237,44 @@ type generatedClash struct {
 
 func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 	cfg := generatedClash{Proxies: []M{}, Groups: []M{}, Providers: map[string]M{}}
+	groups := c.selectedPolicies(sub)
+	available := t.clashChoices()
 	byID := map[string]clashChoice{}
-	for _, n := range t.clashChoices() {
-		byID[n.ID] = n
-	}
 	policies := map[string]clashPolicy{}
-	for _, p := range c.Policies {
+	used := map[string]bool{}
+	for _, p := range groups {
 		policies[p.ID] = p
+		used[p.Name] = true
+	}
+	// 当组或转发重名时按稳定的转发顺序分配序号，不把端口混进显示名。
+	routes := sub.selectedRoutes(groups, available)
+	selected := make(map[string]bool, len(routes))
+	for _, id := range routes {
+		selected[id] = true
+	}
+	for _, n := range available {
+		if !selected[n.ID] {
+			continue
+		}
+		base := n.Name
+		for index := 2; used[n.Name] || slices.Contains(clashReserved, strings.ToUpper(n.Name)); index++ {
+			n.Name = fmt.Sprintf("%s (%d)", base, index)
+		}
+		used[n.Name] = true
+		byID[n.ID] = n
 	}
 	sets := map[string]clashSet{}
 	for _, set := range c.Sets {
 		sets[set.ID] = set
 	}
-	selected := []clashChoice{}
-	for _, id := range sub.Nodes {
+	nodeNames := map[string]string{}
+	allNames := []string{}
+	for _, id := range routes {
 		n := byID[id]
 		if n.ID == "" {
 			continue
 		}
 		_, p := t.readProfile(n.active)
-		// 唯一名称让同一订阅里的节点、策略组互不覆盖。
-		for slices.ContainsFunc(c.Policies, func(g clashPolicy) bool { return g.Name == n.Name }) ||
-			slices.ContainsFunc(selected, func(v clashChoice) bool { return v.Name == n.Name }) {
-			n.Name += " · " + n.ID
-		}
 		node := M{"name": n.Name, "server": n.host, "port": n.port, "udp": false}
 		switch p.Protocol {
 		case "Shadowsocks":
@@ -272,17 +292,14 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 			continue
 		}
 		cfg.Proxies = append(cfg.Proxies, node)
-		selected = append(selected, n)
+		nodeNames[id] = n.Name
+		allNames = append(allNames, n.Name)
 	}
 	target := func(id string) string {
 		if p, ok := policies[id]; ok {
 			return p.Name
 		}
 		return id
-	}
-	needed := map[string]bool{sub.Fallback: true}
-	for _, id := range sub.Policies {
-		needed[id] = true
 	}
 	for _, r := range c.Rules {
 		if !r.Enabled || !slices.Contains(sub.Rules, r.ID) {
@@ -301,17 +318,27 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 			cfg.Providers[set.Name] = p
 		}
 		cfg.Rules = append(cfg.Rules, r.Match+","+value+","+target(r.Target))
-		needed[r.Target] = true
 	}
 	cfg.Rules = append(cfg.Rules, "MATCH,"+target(sub.Fallback))
-	for _, p := range c.Policies {
-		if !needed[p.ID] {
-			continue
-		}
+	for _, p := range groups {
 		members := []string{}
-		for _, n := range selected {
-			if p.All || slices.Contains(p.Nodes, n.ID) {
-				members = append(members, n.Name)
+		if p.All {
+			members = allNames
+		} else if len(sub.Nodes) > 0 && len(p.Nodes) > 0 {
+			for _, id := range sub.Nodes {
+				if name := nodeNames[id]; name != "" && slices.Contains(p.Nodes, id) {
+					members = append(members, name)
+				}
+			}
+		} else {
+			for _, m := range p.Members {
+				if id, node := strings.CutPrefix(m, "node:"); node {
+					if name := nodeNames[id]; name != "" {
+						members = append(members, name)
+					}
+				} else {
+					members = append(members, target(strings.TrimPrefix(m, "group:")))
+				}
 			}
 		}
 		kind := p.Type

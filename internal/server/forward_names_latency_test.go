@@ -94,7 +94,7 @@ func TestActiveProfileLatencyFromUnchangedAgentProtocol(t *testing.T) {
 			x.scan("select 1 from config_meta where catalog_rev<>?", []any{catalogRev}, new(int)) || x.backup().Rules[0].Name != r.Name {
 			t.Fatal("renaming must not modify listeners, target selection or catalog")
 		}
-		if got := x.clashChoices()[0].Name; got != "香港 443 · 10001" {
+		if got := x.clashChoices()[0].Name; got != "香港 443" {
 			t.Fatal(got)
 		}
 		r.Name = ""

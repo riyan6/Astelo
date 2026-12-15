@@ -42,8 +42,8 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 		ssID = x.changeProfile("POST", "", encode(ss))
 		v1ID = x.changeProfile("POST", "", encode(v1))
 		v2ID = x.changeProfile("POST", "", encode(v2))
-		x.rule(Rule{ID: "S", Line: "L", Exit: "A", Port: 8443, Enabled: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
-		x.rule(Rule{ID: "V", Line: "L", Exit: "B", Port: 9443, Enabled: &on, ProfileID: v1ID, ProfileIDs: []string{v1ID, v2ID}}, nil, saveRule)
+		x.rule(Rule{ID: "S", Name: "香港", Line: "L", Exit: "A", Port: 8443, Enabled: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
+		x.rule(Rule{ID: "V", Name: "香港", Line: "L", Exit: "B", Port: 9443, Enabled: &on, ProfileID: v1ID, ProfileIDs: []string{v1ID, v2ID}}, nil, saveRule)
 	})
 	var upstreamCalls atomic.Int64
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { upstreamCalls.Add(1) }))
@@ -152,13 +152,108 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	if p.Proxies[1]["reality-opts"].(map[string]any)["public-key"] != v2.PublicKey || readLink("GET", nil) != link {
 		t.Fatal("refresh did not resolve the current active profile with the unchanged URL")
 	}
+	if p.Proxies[0]["name"] != "香港" || p.Proxies[1]["name"] != "香港 (2)" ||
+		!slices.Equal(p.Groups[0]["proxies"].([]any), []any{"香港", "香港 (2)"}) {
+		t.Fatal("duplicate forward names must be distinct and match their group references")
+	}
+
+	// beta.13 指定组的成员选择顺序与实际的订阅节点顺序可能不同。
+	verify(t, s, "", func(x tx) {
+		legacy := x.clashState().Library
+		g := &legacy.Policies[0]
+		g.All, g.Members = false, nil
+		g.Nodes = []string{choices.Nodes[1].ID, choices.Nodes[0].ID}
+		legacy.normalize()
+		legacy.validate()
+		var saved clashSettings
+		decode(encode(legacy), &saved)
+		saved.normalize()
+		var compiled generatedClash
+		if yaml.Unmarshal(x.clashRender(saved, saved.Subscriptions[0]), &compiled) != nil ||
+			!slices.Equal(compiled.Groups[0]["proxies"].([]any), []any{"香港", "香港 (2)"}) {
+			t.Fatal("legacy member priority changed on load or resave")
+		}
+	})
+	// 旧订阅只选一条转发时，即使该组选择了“全部”，也不能附带其他凭据。
+	edit.Revision = 2
+	edit.Library.Subscriptions[0].Nodes = []string{choices.Nodes[0].ID}
+	request("PUT", "/api/v1/clash", edit, true, 200)
+	p = getYAML(edit.Library.Templates[0].Header)
+	if len(p.Proxies) != 1 || p.Proxies[0]["server"] != "external.example" || readLink("GET", nil) != link {
+		t.Fatal("old subscription scope or URL changed")
+	}
+
+	var auto clashEdit
+	decode(encode(edit), &auto)
+	auto.Revision = 3
+	lib := &auto.Library
+	route := "node:" + choices.Nodes[0].ID
+	lib.Policies = []clashPolicy{
+		{ID: "root", Kind: "policies", Type: "select", Name: "分流", Members: []string{"group:mid", "DIRECT", route, "REJECT"}},
+		{ID: "mid", Kind: "policies", Type: "fallback", Name: "备用", Members: []string{"group:leaf"}, URL: "https://check.example", Interval: 90},
+		{ID: "leaf", Kind: "policies", Type: "url-test", Name: "测速", Members: []string{route}, URL: "https://check.example", Interval: 180},
+		{ID: "other", Kind: "policies", Type: "select", Name: "未选", All: true},
+	}
+	lib.Rules = []clashRule{
+		{ID: "first", Kind: "rules", Match: "DOMAIN", Value: "test.example", Target: "REJECT", Enabled: true},
+		{ID: "second", Kind: "rules", Match: "DOMAIN-SUFFIX", Value: "example.org", Target: "root", Enabled: true},
+		{ID: "off", Kind: "rules", Match: "RULE-SET", Value: "set", Target: "other"},
+		{ID: "omitted", Kind: "rules", Match: "RULE-SET", Value: "set", Target: "other", Enabled: true},
+	}
+	sub := &lib.Subscriptions[0]
+	sub.Nodes, sub.Rules, sub.Fallback = nil, []string{"second", "off", "first"}, "DIRECT"
+	// 校验所有组（含暂未使用的组），非法引用不覆盖已发布的配置。
+	for _, bad := range [][]string{{"group:leaf"}, {"group:root"}, {"group:missing"}, {"node:missing"}, {"REJCT"}, {"DIRECT", "DIRECT"}, {}} {
+		lib.Policies[2].Members = bad
+		request("PUT", "/api/v1/clash", auto, true, 422)
+	}
+	lib.Policies[2].Members = []string{route}
+	request("PUT", "/api/v1/clash", auto, true, 200)
+	p = getYAML(lib.Templates[0].Header)
+	if len(p.Proxies) != 1 || p.Proxies[0]["name"] != "香港" || len(p.Groups) != 3 || len(p.Providers) != 0 ||
+		!slices.Equal(p.Groups[0]["proxies"].([]any), []any{"备用", "DIRECT", "香港", "REJECT"}) ||
+		!slices.Equal(p.Groups[1]["proxies"].([]any), []any{"测速"}) ||
+		!slices.Equal(p.Groups[2]["proxies"].([]any), []any{"香港"}) ||
+		!slices.Equal(p.Rules, []string{"DOMAIN,test.example,REJECT", "DOMAIN-SUFFIX,example.org,分流", "MATCH,DIRECT"}) {
+		t.Fatal("wrong automatic closure, member order, rules, disabled rule or unreferenced node leaked")
+	}
+	auto.Revision++
+	lib.Rules[0], lib.Rules[1] = lib.Rules[1], lib.Rules[0]
+	lib.Policies[0], lib.Policies[2] = lib.Policies[2], lib.Policies[0]
+	request("PUT", "/api/v1/clash", auto, true, 200)
+	p = getYAML(lib.Templates[0].Header)
+	if p.Groups[0]["name"] != "测速" || p.Groups[2]["name"] != "分流" ||
+		!slices.Equal(p.Rules, []string{"DOMAIN-SUFFIX,example.org,分流", "DOMAIN,test.example,REJECT", "MATCH,DIRECT"}) {
+		t.Fatal("global drag order did not survive save and URL refresh")
+	}
+	auto.Revision++
+	sub.Rules, sub.Fallback, sub.PolicyOrder = nil, "root", []string{"mid", "root", "leaf"}
+	lib.Policies[0].Name = "香港" // 与转发同名，重命名后所有引用仍然有效。
+	request("PUT", "/api/v1/clash", auto, true, 200)
+	p = getYAML(lib.Templates[0].Header)
+	if len(p.Groups) != 3 || p.Groups[0]["name"] != "备用" || p.Groups[1]["name"] != "分流" ||
+		p.Groups[2]["name"] != "香港" || p.Proxies[0]["name"] != "香港 (2)" ||
+		!slices.Equal(p.Groups[1]["proxies"].([]any), []any{"备用", "DIRECT", "香港 (2)", "REJECT"}) ||
+		!slices.Equal(p.Rules, []string{"MATCH,分流"}) || readLink("GET", nil) != link {
+		t.Fatal("per-subscription order, fallback closure, collision or URL refresh incorrect")
+	}
+	auto.Revision++
+	sub.Fallback = "REJECT"
+	request("PUT", "/api/v1/clash", auto, true, 200)
+	p = getYAML(lib.Templates[0].Header)
+	if len(p.Proxies) != 0 || len(p.Groups) != 0 || !slices.Equal(p.Rules, []string{"MATCH,REJECT"}) {
+		t.Fatal("group order must not add unused groups or nodes to a built-in-only subscription")
+	}
+	edit.Revision = auto.Revision + 1
+	edit.Library.Subscriptions[0].Nodes = []string{choices.Nodes[0].ID, choices.Nodes[1].ID}
+	request("PUT", "/api/v1/clash", edit, true, 200)
 	resp, head := request("HEAD", link, nil, false, 200)
 	if len(head) != 0 || resp.Header.Get("Content-Length") == "0" {
 		t.Fatal("HEAD did not report file metadata")
 	}
 	verify(t, s, "", func(x tx) {
 		x.exec("delete from rules where id='S'")
-		x.rule(Rule{ID: "S", Line: "L", Exit: "A", Port: 8443, Enabled: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
+		x.rule(Rule{ID: "S", Name: "香港", Line: "L", Exit: "A", Port: 8443, Enabled: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
 	})
 	if p := getYAML(edit.Library.Templates[0].Header); len(p.Proxies) != 1 {
 		t.Fatal("recreated forwarding ID silently inherited an old subscription")
@@ -178,7 +273,7 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	}
 	request("GET", newLink, nil, false, 200)
 	request("GET", link, nil, false, 404)
-	edit.Revision = 2
+	edit.Revision++
 	edit.Library.Subscriptions = nil
 	request("PUT", "/api/v1/clash", edit, true, 200)
 	request("GET", newLink, nil, false, 404)

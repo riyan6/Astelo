@@ -1,10 +1,12 @@
 import { useEffect, useState, type ReactNode } from "react"
 import { Link } from "react-router-dom"
 import {
-  ArrowDownIcon, ArrowUpIcon, CopyIcon, DownloadIcon, EllipsisIcon,
+  CopyIcon, DownloadIcon, EllipsisIcon,
   PencilIcon, PlusIcon, PowerIcon, Trash2Icon,
 } from "lucide-react"
 import { toast } from "sonner"
+import { arrayMove } from "@dnd-kit/sortable"
+import { OrderedChoices, OrderedTableRow, SortScope } from "@/components/subscription-sort"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
@@ -15,14 +17,14 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { api, newId } from "@/lib/network"
 import {
   builtins, entries, freshItem, includedPolicies, includedRules, matchTypes, named,
-  referencedBy, requiredPolicies, ruleName, targetName, validateRow,
+  includedNodeCount, policyChoices, referencedBy, ruleName, targetName, validateRow,
   type Choice, type ClashView, type Endpoint, type Library, type Row, type Section, type Subscription,
 } from "@/lib/subscriptions"
 
 const pages = {
   subscriptions:{title:"Clash 订阅",item:"订阅",columns:["订阅名称","配置模板","节点","策略组","规则","兜底策略"],note:"将链接导入 Clash、Mihomo 或 Clash Claw。客户端刷新时会获取最新配置。"},
-  rules:{title:"分流规则",item:"规则",columns:["顺序","匹配类型","匹配内容","目标策略","状态"],note:"从上往下匹配，命中后停止。每份订阅的兜底策略始终放在最后。"},
-  policies:{title:"策略组",item:"策略",columns:["策略名称","类型","成员范围","检测地址","检测周期"],note:"策略组只使用当前订阅选中的转发，可在规则和兜底策略中引用。"},
+  rules:{title:"分流规则",item:"规则",columns:["顺序","匹配类型","匹配内容","目标策略","状态"],note:"拖动左侧手柄调整匹配顺序，首条命中即停止。MATCH 始终在最后。"},
+  policies:{title:"策略组",item:"策略",columns:["顺序","策略名称","类型","成员范围","检测地址","检测周期"],note:"拖动左侧手柄调整默认导出顺序。成员可以是转发、内置策略或其他策略组。"},
   sets:{title:"规则集",item:"规则集",columns:["规则集名称","来源","行为","格式","条目 / 地址","更新周期"],note:"在规则管理中选择 RULE-SET 引用。仅导出订阅实际用到的规则集。"},
   templates:{title:"配置模板",item:"模板",columns:["模板名称","关联订阅"],note:"直接填写 Clash YAML 开头，例如端口、DNS 和 TUN。导出时会拼接节点、策略组、规则集和规则。"},
 }
@@ -48,27 +50,67 @@ function Select<T extends string>({label,value,items,onChange}:{
 function Checkbox({label,checked,onChange}:{label:string;checked:boolean;onChange:(v:boolean)=>void}) {
   return <label className="flex cursor-pointer items-center gap-2 text-sm"><input type="checkbox" checked={checked} className="size-4 accent-teal-600" onChange={e=>onChange(e.target.checked)}/>{label}</label>
 }
-function Checks({title,items,selected,required,onChange,empty}:{
-  title:string; items:Choice[]; selected:string[]; required?:Set<string>; onChange:(ids:string[])=>void; empty?:ReactNode
+function Checks({title,items,selected,onChange}:{
+  title:string; items:Choice[]; selected:string[]; onChange:(ids:string[])=>void
 }) {
-  const union=new Set([...selected,...(required??[])])
-  const removable=items.filter(x=>!required?.has(x.id))
-  const all=removable.every(x=>selected.includes(x.id))
+  const all=items.every(x=>selected.includes(x.id))
   return <fieldset className="min-w-0">
     <legend className="mb-2 flex w-full items-center justify-between gap-2 text-sm font-medium">
-      <span>{title} <span className="ml-1 text-xs font-normal text-muted-foreground">{items.filter(x=>union.has(x.id)).length} / {items.length}</span></span>
-      {removable.length>0 && <button type="button" className="cursor-pointer text-xs font-medium text-teal-700 hover:underline dark:text-teal-300" onClick={()=>onChange(all ? [] : removable.map(x=>x.id))}>{all?"清空":"全选"}</button>}
+      <span>{title} <span className="ml-1 text-xs font-normal text-muted-foreground">{selected.length} / {items.length}</span></span>
+      {items.length>0 && <button type="button" className="cursor-pointer text-xs font-medium text-teal-700 hover:underline dark:text-teal-300" onClick={()=>onChange(all ? [] : [...new Set([...selected,...items.map(x=>x.id)])])}>{all?"清空":"全选"}</button>}
     </legend>
     <div className="max-h-52 divide-y overflow-y-auto rounded-lg border">
       {items.map(x=><label key={x.id} className="flex min-h-10 cursor-pointer items-center gap-2 px-3 py-2 hover:bg-muted/60">
-        <input className="size-4 shrink-0 accent-teal-600" type="checkbox" checked={union.has(x.id)}
-          disabled={required?.has(x.id)} onChange={e=>onChange(e.target.checked?[...selected,x.id]:selected.filter(id=>id!==x.id))}/>
+        <input className="size-4 shrink-0 accent-teal-600" type="checkbox" checked={selected.includes(x.id)}
+          onChange={e=>onChange(e.target.checked?[...selected,x.id]:selected.filter(id=>id!==x.id))}/>
         <span className="min-w-0 grow wrap-anywhere">{x.name}</span>
-        {(x.detail||required?.has(x.id)) && <span className="shrink-0 text-xs text-muted-foreground">{required?.has(x.id)?"规则引用":x.detail}</span>}
+        {x.detail && <span title={x.detail} className="max-w-1/2 shrink-0 truncate text-xs text-muted-foreground">{x.detail}</span>}
       </label>)}
-      {!items.length && <div className="p-3 text-sm text-muted-foreground">{empty||"暂无可选项"}</div>}
+      {!items.length && <div className="p-3 text-sm text-muted-foreground">暂无可选项</div>}
     </div>
   </fieldset>
+}
+
+function SubscriptionFields({row,db,nodes,set}:{row:Subscription;db:Library;nodes:Endpoint[];set:(v:Row)=>void}) {
+  const groups=includedPolicies(db,row)
+  const count=includedNodeCount(groups,row,nodes)
+  return <>
+    <Select label="配置模板" value={row.template} items={names(db.templates)} onChange={template=>set({...row,template})}/>
+    {!db.templates.length && <Link className="underline" to="/subscriptions/templates">先创建配置模板</Link>}
+    <Checks title="分流规则" items={db.rules.map(r=>({id:r.id,name:ruleName(db,r),detail:r.enabled?targetName(db,r.target):"已停用"}))}
+      selected={row.rules} onChange={rules=>set({...row,rules})}/>
+    <Select label="兜底策略 · MATCH" value={row.fallback} items={names([...builtins,...db.policies])} onChange={fallback=>set({...row,fallback})}/>
+    <div className="space-y-2">
+      <div className="flex items-center justify-between gap-2 text-sm font-medium">
+        <span>策略组 <span className="text-xs font-normal text-muted-foreground">{groups.length} 组 · {count} 个节点</span></span>
+        {!!row.policyOrder?.length&&<button type="button" className="cursor-pointer text-xs text-teal-700 hover:underline dark:text-teal-300" onClick={()=>set({...row,policyOrder:[]})}>恢复默认顺序</button>}
+      </div>
+      {groups.length>0 && <OrderedChoices items={groups.map(g=>({...g,detail:policyTypes[g.type]}))}
+        onChange={policyOrder=>set({...row,policyOrder})}/>}
+      {row.nodes.length>0 ? <div className="space-y-1 rounded-lg bg-muted p-3 text-sm">
+        <p>保留旧订阅的节点范围。改用自动关联后，将按当前规则和兜底策略重新计算节点。</p>
+        <button type="button" className="cursor-pointer font-medium text-teal-700 hover:underline dark:text-teal-300"
+          onClick={()=>set({...row,nodes:[],policies:[]})}>改用策略组节点</button>
+      </div> : <p className={noteClass}>按启用的规则和兜底策略自动关联。{groups.length>1?"拖动可单独调整本订阅的组顺序。":""}</p>}
+    </div>
+  </>
+}
+
+function PolicyMembers({row,db,nodes,set}:{row:Library["policies"][number];db:Library;nodes:Endpoint[];set:(v:Row)=>void}) {
+  const choices=policyChoices(db,row.id,nodes)
+  const byID=new Map(choices.map(c=>[c.id,c]))
+  const chosen=row.members.map(id=>byID.get(id)??{id,name:"失效转发",detail:"已停用或删除"})
+  const changeMembers=(members:string[])=>set({...row,members})
+  return <>
+    <Checkbox label="使用全部可用转发（含后续新增）" checked={row.all} onChange={all=>set({...row,all})}/>
+    {!row.all && <>
+      <Checks title="指定成员" items={choices} selected={row.members} onChange={changeMembers}/>
+      {chosen.length>0&&<div className="space-y-2">
+        <p className="text-sm font-medium">成员顺序 <span className="text-xs font-normal text-muted-foreground">拖动调整</span></p>
+        <OrderedChoices items={chosen} onChange={changeMembers} removable/>
+      </div>}
+    </>}
+  </>
 }
 
 function RulesEditor({db,row,set}:{db:Library;row:Library["rules"][number];set:(v:Row)=>void}) {
@@ -90,22 +132,10 @@ function EditorFields({row,db,nodes,set}:{row:Row;db:Library;nodes:Endpoint[];se
   const title=pages[row.kind].item+"名称"
   return <>
     <Field label={title}><Input required maxLength={100} value={row.name} placeholder={"输入"+title} onChange={e=>set({...row,name:e.target.value})}/></Field>
-    {row.kind==="subscriptions" && <>
-      <Select label="配置模板" value={row.template} items={names(db.templates)} onChange={template=>set({...row,template})}/>
-      {!db.templates.length && <Link className="underline" to="/subscriptions/templates">先创建配置模板</Link>}
-      <Checks title="转发节点" items={nodes} selected={row.nodes} onChange={ids=>set({...row,nodes:ids})}
-        empty={<Link className="underline" to="/forwards">先创建并启用转发</Link>}/>
-      <Checks title="分流规则" items={db.rules.map(r=>({id:r.id,name:ruleName(db,r),detail:r.enabled?targetName(db,r.target):"已停用"}))}
-        selected={row.rules} onChange={rules=>set({...row,rules})}/>
-      <Select label="兜底策略 · MATCH" value={row.fallback} items={names([...builtins,...db.policies])} onChange={fallback=>set({...row,fallback})}/>
-      <Checks title="策略组" items={db.policies.map(g=>({...g,detail:policyTypes[g.type]}))}
-        selected={row.policies} required={requiredPolicies(db,row)} onChange={policies=>set({...row,policies})}/>
-      <p className={noteClass}>规则和兜底策略引用的组会自动加入。移动规则顺序请到「规则管理」。</p>
-    </>}
+    {row.kind==="subscriptions" && <SubscriptionFields db={db} row={row} nodes={nodes} set={set}/>}
     {row.kind==="policies" && <>
       <Select label="策略类型" value={row.type} items={Object.entries(policyTypes).map(([k,v])=>[k,v+" · "+k] as const)} onChange={type=>set({...row,type})}/>
-      <Checkbox label="使用订阅中的全部转发" checked={row.all} onChange={all=>set({...row,all})}/>
-      {!row.all && <Checks title="指定成员" items={nodes} selected={row.nodes} onChange={ids=>set({...row,nodes:ids})}/>}
+      <PolicyMembers row={row} db={db} nodes={nodes} set={set}/>
       {row.type!=="select" && <>
         <Field label="测试地址"><Input type="url" required value={row.url} onChange={e=>set({...row,url:e.target.value})}/></Field>
         <Field label="检测周期（秒）"><Input type="number" min="1" required value={row.interval||""} onChange={e=>set({...row,interval:Number(e.target.value)})}/></Field>
@@ -134,11 +164,14 @@ function EditorFields({row,db,nodes,set}:{row:Row;db:Library;nodes:Endpoint[];se
   </>
 }
 
-function rowCells(row:Row,db:Library) {
+function rowCells(row:Row,db:Library,nodes:Endpoint[]) {
   switch (row.kind) {
-    case "subscriptions":return [row.name,named(db.templates,row.template),row.nodes.length,includedPolicies(db,row).length,includedRules(db,row).length+" + MATCH",targetName(db,row.fallback)]
+    case "subscriptions": {
+      const groups=includedPolicies(db,row)
+      return [row.name,named(db.templates,row.template),includedNodeCount(groups,row,nodes),groups.length,includedRules(db,row).length+" + MATCH",targetName(db,row.fallback)]
+    }
     case "rules":return [<Badge variant="secondary">{row.match}</Badge>,row.match==="RULE-SET"?named(db.sets,row.value):row.value,targetName(db,row.target),<span className={row.enabled?"text-teal-700 dark:text-teal-300":"text-muted-foreground"}>{row.enabled?"已启用":"已停用"}</span>]
-    case "policies":return [row.name,policyTypes[row.type]+" · "+row.type,row.all?"订阅全部节点":row.nodes.length+" 个节点",row.type==="select"?"—":row.url,row.type==="select"?"—":row.interval+" 秒"]
+    case "policies":return [row.name,policyTypes[row.type]+" · "+row.type,row.all?"全部可用转发":row.members.length+" 个成员",row.type==="select"?"—":row.url,row.type==="select"?"—":row.interval+" 秒"]
     case "sets":return [row.name,row.source==="inline"?"内联":"远程",row.behavior,row.source==="inline"?"—":row.format,row.source==="inline"?entries(row).length+" 条":row.url,row.source==="inline"?"—":row.interval+" 秒"]
     case "templates":return [row.name,db.subscriptions.filter(s=>s.template===row.id).length+" 份"]
   }
@@ -148,11 +181,6 @@ function applyItem(db:Library,item:Row):Library {
   const rows:Row[]=db[item.kind]
   return {...db,[item.kind]:rows.some(r=>r.id===item.id)?rows.map(r=>r.id===item.id?item:r):[...rows,item]}
 }
-function removeMissing(row:Row,nodes:Endpoint[]):Row {
-  if (row.kind!=="subscriptions" && row.kind!=="policies") return row
-  return {...row,nodes:row.nodes.filter(id=>nodes.some(n=>n.id===id))}
-}
-
 export default function SubscriptionsPage({section}:{section:Section}) {
   const mobile=useIsMobile()
   const [view,setView]=useState<ClashView|null>(null)
@@ -181,7 +209,8 @@ export default function SubscriptionsPage({section}:{section:Section}) {
     setView(result)
   }
   async function save(row:Row) {
-    const normalized=row.kind==="rules"?{...row,value:row.value.trim()}:{...row,name:row.name.trim()}
+    const normalized=row.kind==="rules"?{...row,value:row.value.trim()}:
+      row.kind==="policies"&&row.all?{...row,name:row.name.trim(),members:[]}:{...row,name:row.name.trim()}
     const issue=validateRow(db,normalized,nodes)
     if(issue) return setError(issue)
     setSaving(true)
@@ -202,13 +231,22 @@ export default function SubscriptionsPage({section}:{section:Section}) {
     const ref=referencedBy(db,row)
     if(ref) return toast.error("「"+ref+"」正在使用，请先取消引用")
     if (!window.confirm("删除"+(row.kind==="rules"?ruleName(db,row):row.name)+"？")) return
-    await persistEdit({...db,[section]:rows.filter(r=>r.id!==row.id)},"已删除")
+    const next={...db,[section]:rows.filter(r=>r.id!==row.id)}
+    if (row.kind==="policies") {
+      next.subscriptions=db.subscriptions.map(s=>({...s,policyOrder:s.policyOrder?.filter(id=>id!==row.id)}))
+    }
+    await persistEdit(next,"已删除")
   }
-  function move(i:number,step:number) {
-    const rules=[...db.rules]
-    const [r]=rules.splice(i,1)
-    rules.splice(i+step,0,r)
-    void persistEdit({...db,rules})
+  async function move(from:number,to:number) {
+    if (saving || (section!=="rules" && section!=="policies") || !view) return
+    const next={...db,[section]:arrayMove(rows,from,to)}
+    setSaving(true)
+    setView({...view,library:next})
+    try { await update(next) }
+    catch(e) {
+      setView(view)
+      toast.error(e instanceof Error?e.message:"顺序保存失败")
+    } finally { setSaving(false) }
   }
   async function linkAction(sub:Subscription,mode:"copy"|"download"|"rotate"|"disable") {
     if(mode==="rotate" && links[sub.id] && !window.confirm("旧订阅链接会立刻失效，确定重置？")) return
@@ -244,21 +282,19 @@ export default function SubscriptionsPage({section}:{section:Section}) {
         <div className="min-w-0 flex-1">
           <h2 className="text-base font-semibold">{page.title}<span className="ml-2 text-sm font-normal text-muted-foreground">{rows.length}</span></h2>
         </div>
-        <Button disabled={saving} onClick={()=>change(freshItem(section,newId(),db,nodes))}><PlusIcon/>新增{page.item}</Button>
+        <Button disabled={saving} onClick={()=>change(freshItem(section,newId(),db))}><PlusIcon/>新增{page.item}</Button>
         <p className={"w-full "+noteClass}>{page.note}</p>
       </div>
+      <SortScope ids={rows.map(row=>row.id)} onMove={move}>
       <Table>
         <TableHeader className="border-t bg-muted/40"><TableRow>
           {page.columns.map((h,i)=><TableHead className={i===0?"pl-4":""} key={h}>{h}</TableHead>)}
           <TableHead className="sticky right-0 bg-card pr-4 text-right">操作</TableHead>
         </TableRow></TableHeader>
         <TableBody>
-          {rows.map((row,i)=><TableRow key={row.id}>
-            {row.kind==="rules" && <TableCell className="pl-4"><div className="flex items-center gap-1">
-              <Button variant="ghost" size="icon-xs" aria-label="上移" title="上移" disabled={saving||i===0} onClick={()=>move(i,-1)}><ArrowUpIcon/></Button>
-              <Button variant="ghost" size="icon-xs" aria-label="下移" title="下移" disabled={saving||i===rows.length-1} onClick={()=>move(i,1)}><ArrowDownIcon/></Button>
-            </div></TableCell>}
-            {rowCells(row,db).map((cell,k)=><TableCell key={k} title={typeof cell==="string"?cell:undefined} className={"max-w-72 truncate "+(!k&&row.kind!=="rules"?"pl-4 font-medium":"")}>{cell}</TableCell>)}
+          {rows.map((row,i)=>{
+            const cells=<>
+            {rowCells(row,db,nodes).map((cell,k)=><TableCell key={k} title={typeof cell==="string"?cell:undefined} className={"max-w-72 truncate "+(!k&&row.kind!=="rules"&&row.kind!=="policies"?"pl-4 font-medium":"")}>{cell}</TableCell>)}
             <TableCell className="sticky right-0 bg-card pr-3 text-right shadow-[-1px_0_var(--border)]">
               <div className="flex items-center justify-end gap-1">
                 {row.kind==="subscriptions"&&(links[row.id]?<>
@@ -274,14 +310,19 @@ export default function SubscriptionsPage({section}:{section:Section}) {
                 </>:<Button variant="outline" size="sm" disabled={saving} onClick={()=>void linkAction(row,"rotate")}>启用订阅链接</Button>)}
                 {row.kind==="rules"&&<Button size="icon-sm" variant="ghost" title={row.enabled?"停用":"启用"} aria-label={row.enabled?"停用":"启用"} disabled={saving}
                   onClick={()=>void persistEdit(applyItem(db,{...row,enabled:!row.enabled}))}><PowerIcon/></Button>}
-                <Button size="icon-sm" variant="ghost" title="编辑" aria-label="编辑" disabled={saving} onClick={()=>change(removeMissing(row,nodes))}><PencilIcon/></Button>
+                <Button size="icon-sm" variant="ghost" title="编辑" aria-label="编辑" disabled={saving} onClick={()=>change(row)}><PencilIcon/></Button>
                 <Button size="icon-sm" variant="ghost" title="删除" aria-label="删除" className="text-destructive" disabled={saving} onClick={()=>void remove(row)}><Trash2Icon/></Button>
               </div>
             </TableCell>
-          </TableRow>)}
+            </>
+            return row.kind==="rules"||row.kind==="policies"
+              ? <OrderedTableRow key={row.id} id={row.id} index={i} disabled={saving} label={row.kind==="rules"?ruleName(db,row):row.name}>{cells}</OrderedTableRow>
+              : <TableRow key={row.id}>{cells}</TableRow>
+          })}
           {!rows.length&&<TableRow><TableCell colSpan={page.columns.length+1} className="h-28 text-center text-muted-foreground">暂无{page.item}，点击右上角新增</TableCell></TableRow>}
         </TableBody>
       </Table>
+      </SortScope>
     </section>
     <Drawer open={draft?.kind===section} onOpenChange={open=>{if(!open) change(null)}} swipeDirection={mobile?"down":"right"}>
       <DrawerContent style={mobile?{}:{width:section==="templates"?"min(44rem, 94vw)":"min(30rem, 94vw)"}}>

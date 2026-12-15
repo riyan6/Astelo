@@ -10,7 +10,7 @@ IMAGE
 )
   for port in 10001 443; do
     docker run --rm --init --network none --cap-add SYS_PTRACE \
-      -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$RUNNER_TEMP/beta12/astelo-agent:/beta12-agent:ro" \
+      -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$RUNNER_TEMP/beta12/astelo-agent:/beta12-agent:ro" -v "$RUNNER_TEMP/beta13/astelo-agent:/beta13-agent:ro" \
       -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" "$image" bash /test guest "$port"
   done
   exit 0
@@ -166,10 +166,11 @@ if [[ -f /.dockerenv || -f /beta9-agent ]]; then
   check
   echo "Verified beta.9 OpenRC Agent upgrade on port $port"
 fi
-if [[ -f /beta12-agent ]]; then
+for v in 12 13; do
+  [[ -f /beta$v-agent ]] || continue
   rc-service astelo-agent stop
-  install -m 0755 /beta12-agent /opt/astelo/astelo-agent
-  test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.12
+  install -m 0755 "/beta$v-agent" /opt/astelo/astelo-agent
+  test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta."$v"
   rc-service astelo-agent start
   for i in {1..30}; do
     if ss -H -ltn "sport = :$port" | grep -q . && grep -q 'initial sync ready$' /run/astelo-agent/current.log; then break; fi
@@ -179,8 +180,8 @@ if [[ -f /beta12-agent ]]; then
   sh /release/agent-setup.sh redeploy "$identity"
   test "$(/opt/astelo/astelo-agent --version)" = "$(cat VERSION)"
   check
-  echo "Verified beta.12 OpenRC Agent repair on port $port"
-fi
+  echo "Verified beta.$v OpenRC Agent repair on port $port"
+done
 old=$(< /run/astelo-agent/agent.pid)
 bash /release/upgrade-agent.sh
 [[ $(< /run/astelo-agent/agent.pid) == "$old" ]]

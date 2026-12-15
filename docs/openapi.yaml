@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.13
+  version: 0.1.0-beta.14
 servers:
 - url: "/api/v1"
 security:
@@ -95,6 +95,14 @@ paths:
           description: revision、library、nodes、links
     put:
       summary: 保存订阅、模板、分流规则、策略组及规则集
+      description: |
+        library.rules 的数组顺序决定匹配顺序，MATCH 始终最后。
+        library.policies 按默认展示顺序保存。每组 all=true 时使用全部可用转发；
+        否则 members 是有序字符串数组，支持 node:<转发引用ID>、group:<组ID>、DIRECT、REJECT。
+        组引用必须存在且不能成环，转发引用 ID 来自 GET /clash 的 nodes[].id。
+        library.subscriptions 中 rules 和 fallback 自动带入使用的策略组和节点。
+        可选 policyOrder 是本订阅的组 ID 顺序，不会引入未使用的组。
+        新订阅 nodes 和 policies 为空数组。旧订阅非空 nodes 保留原范围，policies 保留额外组。
       parameters:
       - name: X-CSRF-Token
         in: header

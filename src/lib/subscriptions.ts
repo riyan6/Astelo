@@ -4,9 +4,9 @@ import { validateHost } from "./network"
 export const matchTypes = ["DOMAIN-SUFFIX", "DOMAIN", "DOMAIN-KEYWORD", "IP-CIDR", "IP-CIDR6", "GEOIP", "GEOSITE", "RULE-SET"] as const
 type Entity<K extends string> = { id:string; kind:K; name:string }
 export type Library = {
-  subscriptions: (Entity<"subscriptions"> & {template:string; nodes:string[]; policies:string[]; rules:string[]; fallback:string})[]
+  subscriptions: (Entity<"subscriptions"> & {template:string; nodes:string[]; policies:string[]; policyOrder?:string[]; rules:string[]; fallback:string})[]
   rules: {id:string; kind:"rules"; enabled:boolean; match:typeof matchTypes[number]; value:string; target:string}[]
-  policies: (Entity<"policies"> & {type:"select"|"url-test"|"fallback"; all:boolean; nodes:string[]; url:string; interval:number})[]
+  policies: (Entity<"policies"> & {type:"select"|"url-test"|"fallback"; all:boolean; members:string[]; url:string; interval:number})[]
   sets: (Entity<"sets"> & {source:"inline"|"http"; behavior:"domain"|"ipcidr"|"classical"; format:"yaml"|"text"|"mrs";
     url:string; interval:number; payload:string})[]
   templates: (Entity<"templates"> & {header:string})[]
@@ -26,14 +26,14 @@ const seconds = (n:number) => Number.isInteger(n) && n > 0 && n <= 31536000
 
 const probe = "https://www.gstatic.com/generate_204"
 const starterHeader = "mixed-port: 7890\nallow-lan: false\nmode: rule\nlog-level: info\nipv6: false\n"
-export function freshItem(kind: Section, id: string, db: Library, nodes: Endpoint[]): Row {
+export function freshItem(kind: Section, id: string, db: Library): Row {
   const base = {id, name:""}
   switch (kind) {
     case "subscriptions": return {...base, kind, template:db.templates[0]?.id ?? "",
-      nodes:nodes.map(n=>n.id), policies:[], rules:db.rules.map(r=>r.id), fallback:db.policies[0]?.id ?? "DIRECT"}
+      nodes:[], policies:[], rules:db.rules.map(r=>r.id), fallback:db.policies[0]?.id ?? "DIRECT"}
     case "rules": return {id, kind, match:"DOMAIN-SUFFIX", value:"", target:"DIRECT", enabled:true}
     case "sets": return {...base, kind, source:"inline", behavior:"domain", format:"yaml", payload:"", url:"", interval:86400}
-    case "policies": return {...base, kind, type:"select", all:true, nodes:[], url:probe, interval:300}
+    case "policies": return {...base, kind, type:"select", all:false, members:[], url:probe, interval:300}
     case "templates": return {...base, kind, header:starterHeader}
   }
 }
@@ -50,13 +50,51 @@ export function ruleName(db:Library, r:Library["rules"][number]) {
 export function includedRules(db:Library, s:Subscription) {
   return db.rules.filter(r=>s.rules.includes(r.id) && r.enabled)
 }
-export function requiredPolicies(db:Library,s:Subscription) {
-  return new Set([s.fallback,...includedRules(db,s).map(r=>r.target)].filter(id=>!builtins.some(b=>b.id===id)))
-}
 export function includedPolicies(db:Library,s:Subscription) {
-  const needed = requiredPolicies(db,s)
-  return db.policies.filter(g=>needed.has(g.id) || s.policies.includes(g.id))
+  const byId = new Map(db.policies.map(g=>[g.id,g]))
+  const needed = new Set<string>()
+  function include(id:string) {
+    const group = byId.get(id)
+    if (!group || needed.has(id)) return
+    needed.add(id)
+    for (const m of group.members) if (m.startsWith("group:")) include(m.slice(6))
+  }
+  include(s.fallback)
+  for (const id of s.policies) include(id)
+  for (const r of includedRules(db,s)) include(r.target)
+  if (!s.policyOrder?.length) return db.policies.filter(g=>needed.has(g.id))
+  // 只按已有覆盖值排前面；新引用到的组跟随管理页顺序。
+  const ordered = s.policyOrder.flatMap(id=>needed.delete(id) ? [byId.get(id)!] : [])
+  return [...ordered,...db.policies.filter(g=>needed.has(g.id))]
 }
+
+export function includedNodeCount(groups:Library["policies"],s:Subscription,nodes:Endpoint[]) {
+  if (s.nodes.length) return nodes.filter(n=>s.nodes.includes(n.id)).length
+  if (groups.some(g=>g.all)) return nodes.length
+  const selected = new Set(groups.flatMap(g=>g.members))
+  return nodes.filter(n=>selected.has("node:"+n.id)).length
+}
+
+// 不能把自己或能间接回到自己的组列为候选。
+export function policyChoices(db:Library,id:string,nodes:Endpoint[]):Choice[] {
+  const parents = new Map<string,string[]>()
+  for (const g of db.policies) {
+    for (const m of g.members) if (m.startsWith("group:")) {
+      const key=m.slice(6)
+      const refs=parents.get(key)??[]
+      refs.push(g.id)
+      parents.set(key,refs)
+    }
+  }
+  const blocked = new Set([id])
+  for (const key of blocked) for (const parent of parents.get(key)??[]) blocked.add(parent)
+  return [
+    ...builtins.map(b=>({...b,detail:"内置"})),
+    ...db.policies.filter(g=>!blocked.has(g.id)).map(g=>({id:"group:"+g.id,name:g.name,detail:"策略组"})),
+    ...nodes.map(n=>({...n,id:"node:"+n.id})),
+  ]
+}
+
 export function entries(s:SetRecord) {
   return s.payload.split(/\r?\n/).map(l=>l.trim()).filter(Boolean)
 }
@@ -90,7 +128,14 @@ export function validateRow(db:Library,row:Row,nodes:Endpoint[]): string {
       return "" // 由主控校验 YAML，保留用户的模板原文。
     case "policies":
       if (reserved.has(row.name.toUpperCase())) return "策略名与内置策略重名"
-      if (!row.all && !row.nodes.some(id=>nodes.some(n=>n.id===id))) return "请至少选择一个可用节点"
+      if (!row.all) {
+        if (!row.members.length || row.members.length>256) return "请选择 1–256 个成员"
+        const allowed = new Set(policyChoices(db,row.id,nodes).map(x=>x.id))
+        const previous = db.policies.find(g=>g.id===row.id)
+        for (const m of row.members) {
+          if (!allowed.has(m) && !(m.startsWith("node:") && previous?.members.includes(m))) return "成员已失效或会形成循环引用"
+        }
+      }
       if (row.type!=="select" && (!http(row.url) || !seconds(row.interval))) return "请输入有效的 HTTP(S) 测试地址和正整数检测周期"
       return ""
     case "sets": {
@@ -115,17 +160,8 @@ export function validateRow(db:Library,row:Row,nodes:Endpoint[]): string {
     }
     case "subscriptions": {
       if (!db.templates.some(t=>t.id===row.template)) return "请选择配置模板"
-      if (!row.nodes.length) return "请至少选择一条转发"
-      for (const id of row.nodes) {
-        const n = nodes.find(x=>x.id===id)
-        if (!n) return "有转发已停用或协议失效，请编辑订阅重新选择"
-      }
       if (row.rules.some(id=>!db.rules.some(r=>r.id===id))) return "规则已删除，请重新选择"
-      for (const id of [...requiredPolicies(db,row),...row.policies]) {
-        const g = db.policies.find(p=>p.id===id)
-        if (!g) return "策略不存在，请重新选择"
-        if (!g.all && !g.nodes.some(node=>row.nodes.includes(node))) return "所选转发不包含「"+g.name+"」的节点"
-      }
+      if (![...builtins,...db.policies].some(x=>x.id===row.fallback)) return "请选择兜底策略"
       for (const r of includedRules(db,row)) {
         const issue=validateRow(db,r,nodes)
         if (issue) return issue
@@ -140,6 +176,7 @@ export function referencedBy(db:Library,row:Row) {
     case "templates":return db.subscriptions.find(s=>s.template===row.id)?.name ?? ""
     case "rules":return db.subscriptions.find(s=>s.rules.includes(row.id))?.name ?? ""
     case "policies":return db.subscriptions.find(s=>s.policies.includes(row.id)||s.fallback===row.id)?.name ||
+      db.policies.find(p=>p.members.includes("group:"+row.id))?.name ||
       (db.rules.some(r=>r.target===row.id) ? "分流规则" : "")
     case "sets":return db.rules.some(r=>r.match==="RULE-SET"&&r.value===row.id) ? "分流规则" : ""
   }

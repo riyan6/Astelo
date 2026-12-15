@@ -16,14 +16,16 @@ import (
 )
 
 type clashSubscription struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Kind     string   `json:"kind"`
-	Template string   `json:"template"`
-	Nodes    []string `json:"nodes"`
-	Policies []string `json:"policies"`
-	Rules    []string `json:"rules"`
-	Fallback string   `json:"fallback"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	Template string `json:"template"`
+	// 仅旧订阅保留显式范围和额外组；空范围表示从规则和兜底策略推导。
+	Nodes       []string `json:"nodes"`
+	Policies    []string `json:"policies"`
+	PolicyOrder []string `json:"policyOrder,omitempty"`
+	Rules       []string `json:"rules"`
+	Fallback    string   `json:"fallback"`
 }
 
 type clashSettings struct {
@@ -47,7 +49,8 @@ type clashPolicy struct {
 	Name     string   `json:"name"`
 	Type     string   `json:"type"`
 	All      bool     `json:"all"`
-	Nodes    []string `json:"nodes"`
+	Nodes    []string `json:"nodes,omitempty"` // beta.13 仅含转发 ID
+	Members  []string `json:"members"`         // 有序：node:<id>、group:<id>、DIRECT、REJECT
 	URL      string   `json:"url"`
 	Interval int      `json:"interval"`
 }
@@ -102,8 +105,19 @@ func (c *clashSettings) normalize() {
 		}
 	}
 	for i := range c.Policies {
-		if c.Policies[i].Nodes == nil {
-			c.Policies[i].Nodes = []string{}
+		p := &c.Policies[i]
+		// beta.13 的指定组按每份订阅的节点顺序导出。成员未调整前保留这一顺序。
+		previous := []string{}
+		if !p.All {
+			for _, id := range p.Nodes {
+				previous = append(previous, "node:"+id)
+			}
+		}
+		if p.Members == nil {
+			p.Members = previous
+		}
+		if p.All || !slices.Equal(previous, p.Members) {
+			p.Nodes = nil
 		}
 	}
 }
@@ -232,11 +246,12 @@ func (c clashSettings) validate() {
 	}
 	for _, p := range c.Policies {
 		require(p.Kind == "policies" && !slices.Contains(clashReserved, strings.ToUpper(p.Name)) &&
-			!slices.Contains(clashReserved, strings.ToUpper(p.ID)) &&
-			clashUnique(p.Nodes) && (p.All || len(p.Nodes) > 0), "策略名称或成员无效")
+			!slices.Contains(clashReserved, strings.ToUpper(p.ID)), "策略名称或编号无效")
+		require(len(p.Members) <= 256 && (p.All == (len(p.Members) == 0)), "请选择全部转发或指定 1–256 个成员")
 		require(p.Type == "select" || (p.Type == "fallback" || p.Type == "url-test") && clashURL(p.URL) && clashInterval(p.Interval),
 			"策略类型、测试地址或周期无效")
 	}
+	validatePolicyGraph(policies)
 	for _, set := range c.Sets {
 		validateClashSet(set)
 	}
@@ -246,7 +261,10 @@ func (c clashSettings) validate() {
 	}
 	for _, s := range c.Subscriptions {
 		require(s.Kind == "subscriptions" && templates[s.Template].ID != "" && hasTarget(s.Fallback), "请选择订阅的模板和兜底策略")
-		require(len(s.Nodes) > 0 && clashUnique(s.Nodes) && clashUnique(s.Policies) && clashUnique(s.Rules), "请选择转发，订阅项目不能重复")
+		require(clashUnique(s.Nodes) && clashUnique(s.Policies) && clashUnique(s.Rules) && clashUnique(s.PolicyOrder), "订阅项目不能重复")
+		for _, id := range s.PolicyOrder {
+			require(policies[id].ID != "", "订阅排序引用了不存在的策略组")
+		}
 		for _, id := range s.Policies {
 			require(policies[id].ID != "", "订阅引用了不存在的策略组")
 		}

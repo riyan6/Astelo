@@ -74,7 +74,7 @@ def network():
     assert response.status == 200
     return json.load(response)
 def write(path, data, method="POST"):
-    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case == "12")):
+    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case in ("12","13"))):
         x = next(x for x in network()["exits"] if x["id"] == data["exitId"])
         if not x.get("profiles"):
             write("profiles", dict(exitId=x["id"],host=x["host"],port=x["port"],protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))
@@ -96,12 +96,26 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7","8","9","12"):
+    if case not in ("4","5","6","7","8","9","12","13"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
                         "enabled":True,"compatGroup":"test"})
         write("lines", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example"})
+    if case == "13":
+        conn.request("GET", "/api/v1/clash", headers=headers)
+        view = json.load(conn.getresponse())
+        node = view["nodes"][0]["id"]
+        library = dict(templates=[dict(id="t",kind="templates",name="T",header="mode: rule")],
+                       policies=[dict(id="p",kind="policies",name="P",type="select",all=True,nodes=[])],
+                       subscriptions=[dict(id="s",kind="subscriptions",name="S",template="t",nodes=[node],fallback="p")])
+        conn.request("PUT", "/api/v1/clash", json.dumps(dict(revision=view["revision"],library=library)),headers)
+        res = conn.getresponse()
+        assert res.status == 200, res.status
+        res.read()
+        conn.request("GET", "/api/v1/clash/links/s", headers=headers)
+        path = json.load(conn.getresponse())["path"]
+        pathlib.Path("/root/ci-clash-url").write_text(path)
 elif phase == "legacy":
     # Construct a fresh v3 fixture; never point an older server at the migrated v4 DB.
     add_target(new)
@@ -154,10 +168,10 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7","8","9","12"):
+    if case in ("4","5","6","7","8","9","12","13"):
         existing = next(r for r in state["rules"] if r["id"] == "Existing")
         assert existing["port"] == 10003 and existing["enabled"]
-        if case == "12":
+        if case in ("12","13"):
             assert existing["name"] == "转发 10003" and existing["profileId"] in existing["profileIds"]
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -169,6 +183,16 @@ else:
         write("rules", {"id":"R"+target, "lineId":line,"exitId":target, "port":port,
                         "enabled":True,"compatGroup":"test"})
     assert {r["exitId"] for r in network()["rules"] if r["lineId"] == line and r["enabled"]} == {old,new}
+    if case == "13":
+        # The legacy "all" group must not publish the extra forwards created after upgrade.
+        path = pathlib.Path("/root/ci-clash-url").read_text()
+        conn.request("GET", "/api/v1/clash/links/s", headers=headers)
+        assert json.load(conn.getresponse())["path"] == path
+        conn.request("GET", path)
+        res = conn.getresponse()
+        assert res.status == 200, res.status
+        config = res.read().decode()
+        assert config.count("server: ") == 1 and "server: u13.example" in config and "port: 10003" in config
 PYTEST
 }
 # Type=simple reports started before exec and privilege dropping have finished.
@@ -197,14 +221,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 8 9 12 4; do
+for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 4; do
   v=${fixture%signer}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 || $v == 13 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -350,21 +374,23 @@ sha256sum -c /root/ci-v9.sha256
 echo 'Verified second fixed listener in same process with unchanged local policy'
 exercise maintenance 4
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
-# A copied repair command updates an actual beta.12 binary without re-enrollment.
-systemctl stop astelo-agent
-systemctl reset-failed astelo-agent
-install -m 0755 "$2/beta12/astelo-agent" /opt/astelo/astelo-agent
-systemctl start astelo-agent
-check_agent 0000000000000400
-wait_port 981 "$agent_pid"
-wait_port 8443 "$agent_pid"
-test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.12
-sh /root/ci-redeploy.sh
-check_agent 0000000000000400
-wait_port 981 "$agent_pid"
-wait_port 8443 "$agent_pid"
-sha256sum -c /root/ci-v9.sha256
-test "$(/opt/astelo/astelo-agent --version)" = "$(cat release/astelo-*-linux-amd64/VERSION)"
+# Repair actual predecessor binaries without re-enrollment.
+for v in 12 13; do
+  systemctl stop astelo-agent
+  systemctl reset-failed astelo-agent
+  install -m 0755 "$2/beta$v/astelo-agent" /opt/astelo/astelo-agent
+  systemctl start astelo-agent
+  check_agent 0000000000000400
+  wait_port 981 "$agent_pid"
+  wait_port 8443 "$agent_pid"
+  test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta."$v"
+  sh /root/ci-redeploy.sh
+  check_agent 0000000000000400
+  wait_port 981 "$agent_pid"
+  wait_port 8443 "$agent_pid"
+  sha256sum -c /root/ci-v9.sha256
+  test "$(/opt/astelo/astelo-agent --version)" = "$(cat release/astelo-*-linux-amd64/VERSION)"
+done
 if bash upgrade-agent.sh uninstall "$(printf '%064d' 0)"; then exit 1; fi
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256
