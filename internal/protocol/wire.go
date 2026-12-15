@@ -19,11 +19,8 @@ import (
 // BuildVersion is set from the release tag at build time.
 var BuildVersion = "dev"
 
-// InstallerSHA256 pins the release installer in the management binary.
-var InstallerSHA256 string
-
-// AgentUpgradeSHA256 pins same-host maintenance commands to this release.
-var AgentUpgradeSHA256 string
+// AgentSetupSHA256 pins the entire release bootstrap and its bundled scripts.
+var AgentSetupSHA256 string
 
 type Target struct {
 	UID       string `json:"exitUid"`

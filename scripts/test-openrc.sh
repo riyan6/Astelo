@@ -10,8 +10,8 @@ IMAGE
 )
   for port in 10001 443; do
     docker run --rm --init --network none --cap-add SYS_PTRACE \
-      -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" \
-      -v "$PWD/internal/server/alpine-bootstrap.sh:/bootstrap:ro" "$image" bash /test guest "$port"
+      -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$RUNNER_TEMP/beta12/astelo-agent:/beta12-agent:ro" \
+      -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" "$image" bash /test guest "$port"
   done
   exit 0
 fi
@@ -72,6 +72,9 @@ srv.socket = ctx.wrap_socket(srv.socket,server_side=True)
 srv.serve_forever()
 PROXY
 curl -fsS --retry 8 --retry-connrefused --retry-delay 1 https://127.0.0.1:18443/readyz >/dev/null
+# The short command's fallback tools work without GNU curl/coreutils applets.
+busybox wget -qT 90 -O /root/wget-tls-probe https://127.0.0.1:18443/readyz
+awk '$2=="agent-setup.sh" {print $1 "  /release/agent-setup.sh"}' /release/SHA256SUMS | busybox sha256sum -c -
 python3 - "$port" <<'PANEL'
 import hashlib, http.client, json, re, sys
 from pathlib import Path
@@ -102,9 +105,10 @@ if int(sys.argv[1])==443:
     write("rules",dict(id="R2",lineId="L1",exitId="X1",port=8443,enabled=True,profileId=profile,profileIds=[profile]))
 cmd=write("lines/L1/enrollment",{"action":""})["command"]
 ticket=re.search(r"'([A-Za-z0-9_-]{43})'",cmd).group(1)
-sha=hashlib.sha256(Path("/release/install.sh").read_bytes()).hexdigest()
-expected=r"""(set -eu; umask 077; BOOTSTRAP tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/install.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && printf '%s\n' 'TICKET' | bash "$tmp" join --server 'https://127.0.0.1:18443')"""
-assert cmd==expected.replace("BOOTSTRAP",Path("/bootstrap").read_text().strip()).replace("TAG",Path("VERSION").read_text().strip()).replace("SHA",sha).replace("TICKET",ticket)
+sha=hashlib.sha256(Path("/release/agent-setup.sh").read_bytes()).hexdigest()
+expected=r"""(set -eu; f=$(mktemp); trap 'rm -f "$f"' 0; u=https://github.com/riyan6/Astelo/releases/download/TAG/agent-setup.sh; if command -v curl >/dev/null; then curl -q -fsSL --proto =https --proto-redir =https --max-time 90 "$u" -o "$f"; else wget -qT 90 -O "$f" "$u"; fi; printf '%s  %s\n' 'SHA' "$f" | sha256sum -c -; printf '%s\n' 'TICKET' | sh "$f" join 'https://127.0.0.1:18443')"""
+assert cmd==expected.replace("TAG",Path("VERSION").read_text().strip()).replace("SHA",sha).replace("TICKET",ticket)
+assert len(cmd) <= 500
 Path("/root/join.sh").write_text(cmd+"\n")
 PANEL
 trap 'echo "OpenRC smoke failed at line $LINENO" >&2; rc-service astelo-agent status || :; tail -n 6 /run/astelo-agent/current.log 2>/dev/null || :' ERR
@@ -162,6 +166,21 @@ if [[ -f /.dockerenv || -f /beta9-agent ]]; then
   check
   echo "Verified beta.9 OpenRC Agent upgrade on port $port"
 fi
+if [[ -f /beta12-agent ]]; then
+  rc-service astelo-agent stop
+  install -m 0755 /beta12-agent /opt/astelo/astelo-agent
+  test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.12
+  rc-service astelo-agent start
+  for i in {1..30}; do
+    if ss -H -ltn "sport = :$port" | grep -q . && grep -q 'initial sync ready$' /run/astelo-agent/current.log; then break; fi
+    sleep 1
+  done
+  check
+  sh /release/agent-setup.sh redeploy "$identity"
+  test "$(/opt/astelo/astelo-agent --version)" = "$(cat VERSION)"
+  check
+  echo "Verified beta.12 OpenRC Agent repair on port $port"
+fi
 old=$(< /run/astelo-agent/agent.pid)
 bash /release/upgrade-agent.sh
 [[ $(< /run/astelo-agent/agent.pid) == "$old" ]]
@@ -176,7 +195,7 @@ for i in {1..30}; do
 done
 [[ $(< /run/astelo-agent/agent.pid) != "$old" ]]
 check
-maintain() { bash /release/upgrade-agent.sh "$1" "$identity"; }
+maintain() { sh /release/agent-setup.sh "$1" "$identity"; }
 maintain redeploy
 check
 maintain uninstall

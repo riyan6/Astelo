@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -13,17 +16,17 @@ import (
 )
 
 func releaseFixture(t *testing.T) {
-	tag, sha, agent := protocol.BuildVersion, protocol.InstallerSHA256, protocol.AgentUpgradeSHA256
-	t.Cleanup(func() { protocol.BuildVersion, protocol.InstallerSHA256, protocol.AgentUpgradeSHA256 = tag, sha, agent })
-	protocol.BuildVersion = "v0.1.0-beta.6"
-	protocol.InstallerSHA256 = strings.Repeat("a", 64)
-	protocol.AgentUpgradeSHA256 = strings.Repeat("b", 64)
+	tag, sha := protocol.BuildVersion, protocol.AgentSetupSHA256
+	t.Cleanup(func() { protocol.BuildVersion, protocol.AgentSetupSHA256 = tag, sha })
+	protocol.BuildVersion = "v0.1.0-beta.13"
+	protocol.AgentSetupSHA256 = strings.Repeat("a", 64)
 }
 
 func installationCode(t *testing.T, command string) string {
 	t.Helper()
 	m := regexp.MustCompile(`'([A-Za-z0-9_-]{43})'`).FindStringSubmatch(command)
-	if len(m) != 2 || !strings.Contains(command, "sha256sum -c - &&") || !strings.Contains(command, protocol.InstallerSHA256) {
+	if len(m) != 2 || !strings.Contains(command, "sha256sum -c -;") || !strings.Contains(command, protocol.AgentSetupSHA256) ||
+		!strings.Contains(command, "/agent-setup.sh;") || len(command) > 500 || strings.Contains(command, "\n") {
 		t.Fatal("missing ticket or installer verification")
 	}
 	return m[1]
@@ -121,7 +124,8 @@ func testEnrollment(t *testing.T, multi bool) {
 		body := fmt.Sprintf(`{"action":"%s"}`, action)
 		result := call(path, body, csrf, "", match, s.Origin, 200)
 		cmd := result["command"].(string)
-		if len(result) != 1 || !strings.Contains(cmd, protocol.AgentUpgradeSHA256) || !strings.Contains(cmd, "/upgrade-agent.sh") || !strings.HasSuffix(cmd, `sha256sum -c - && bash "$tmp" `+action+" "+fingerprint+")") {
+		if len(result) != 1 || !strings.Contains(cmd, protocol.AgentSetupSHA256) || !strings.Contains(cmd, "/agent-setup.sh") || len(cmd) > 500 ||
+			!strings.HasSuffix(cmd, `sha256sum -c -; sh "$f" `+action+" "+fingerprint+")") {
 			t.Fatal("invalid maintenance command")
 		}
 		for _, private := range []string{code, data["token"].(string), data["bindingId"].(string), data["lineUid"].(string), "untrusted"} {
@@ -206,4 +210,63 @@ func TestLocalPortNotAvailableForEnrollment(t *testing.T) {
 	verify(t, s, "LISTENER_CONFLICT", func(x tx) {
 		x.enrollment("L", fmt.Sprintf(`"%d"`, x.revision()), []byte(`{"listenPort":18443}`))
 	})
+}
+
+func TestAgentSetupDownloader(t *testing.T) {
+	releaseFixture(t)
+	const origin = "https://panel.example"
+	const ticket = "0011223344556677889900112233445566778899001"
+	const good = "#!/bin/sh\nIFS= read -r ticket\nprintf 'ENTRYPOINT:%s:%s:%s\\n' \"$1\" \"$2\" \"$ticket\"\n"
+	protocol.AgentSetupSHA256 = protocol.Hash([]byte(good))
+	for _, tc := range []struct {
+		tool   string
+		tamper bool
+	}{{"curl", false}, {"wget", false}, {"curl", true}, {"wget", true}} {
+		t.Run(fmt.Sprintf("%s/tampered=%t", tc.tool, tc.tamper), func(t *testing.T) {
+			dir := t.TempDir()
+			for _, name := range []string{"mktemp", "rm", "sha256sum", "sh", "cp"} {
+				path, err := exec.LookPath(name)
+				if err != nil {
+					t.Skipf("POSIX fixture requires %s", name)
+				}
+				if err := os.Symlink(path, filepath.Join(dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			fake := `#!/bin/sh
+set -eu
+while [ "$#" -gt 0 ]; do
+  case $1 in
+    -o|-O) out=$2; shift ;;
+    https://*) url=$1 ;;
+  esac
+  shift
+done
+printf '%s' "$url" > "$LOG"
+cp "$PAYLOAD" "$out"
+`
+			if err := os.WriteFile(filepath.Join(dir, tc.tool), []byte(fake), 0700); err != nil {
+				t.Fatal(err)
+			}
+			content := good
+			if tc.tamper {
+				content += "# modified\n"
+			}
+			if err := os.WriteFile(filepath.Join(dir, "payload"), []byte(content), 0600); err != nil {
+				t.Fatal(err)
+			}
+			cmd := exec.Command("/bin/sh", "-c", installCommand(origin, ticket))
+			cmd.Env = append(os.Environ(), "PATH="+dir, "TMPDIR="+dir, "LOG="+filepath.Join(dir, "log"), "PAYLOAD="+filepath.Join(dir, "payload"))
+			out, err := cmd.CombinedOutput()
+			want := fmt.Sprintf("ENTRYPOINT:join:%s:%s", origin, ticket)
+			if !tc.tamper && (err != nil || !strings.Contains(string(out), want)) ||
+				tc.tamper && (err == nil || strings.Contains(string(out), "ENTRYPOINT:")) {
+				t.Fatalf("unexpected verification/entrypoint result: %v %s", err, out)
+			}
+			request, err := os.ReadFile(filepath.Join(dir, "log"))
+			if err != nil || string(request) != "https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.13/agent-setup.sh" {
+				t.Fatalf("unexpected bootstrap download or leaked ticket: %v %q", err, request)
+			}
+		})
+	}
 }

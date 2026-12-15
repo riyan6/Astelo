@@ -4,21 +4,23 @@ set -euo pipefail
 [[ ${1:-} == github-runner && $EUID == 0 && ! -e /opt/astelo && ! -e /etc/astelo ]] || exit 1
 umask 077
 export packages="$PWD/release"
-curl() {
-  if [[ $* == *github.com/riyan6/Astelo/releases/download/* ]]; then
-    local dst=${!#}
-    if [[ $* == *"/upgrade-agent.sh "* ]]; then
-      cp "$packages/upgrade-agent.sh" "$dst"
-    elif [[ $* == *"/install.sh "* ]]; then
-      cp "$packages/install.sh" "$dst"
-    else
-      cp "$packages/${dst##*/}" "$dst"
-    fi
-  else
-    command curl "$@"
+# Both the caller and the POSIX bootstrap must use these local release assets.
+export fixture_bin
+fixture_bin=$(mktemp -d /root/astelo-fixture-bin.XXXXXXXX)
+export fixture_curl=$(command -v curl) fixture_getent=$(command -v getent)
+export PATH="$fixture_bin:$PATH"
+cat > "$fixture_bin/curl" <<'CURL'
+#!/usr/bin/env bash
+set -eu
+for arg in "$@"; do
+  if [[ $arg == https://github.com/riyan6/Astelo/releases/download/* ]]; then
+    cp "$packages/${arg##*/}" "${!#}"
+    exit
   fi
-}
-export -f curl
+done
+exec "$fixture_curl" "$@"
+CURL
+chmod +x "$fixture_bin/curl"
 origin=https://127.0.0.1:18443
 printf '1\n%s\nadmin@example.com\nn\n' "$origin" | bash install.sh
 systemctl is-active astelo-server
@@ -88,7 +90,8 @@ def write(path, data, method="POST"):
 def add_target(target):
     write("exits", {"ipType":"VLESS","id":target,"host":target.lower()+".example","region":"日本","name":"test",
                     "port":443,"protocol":"TCP","compatGroup":"test"})
-bootstrap=pathlib.Path("internal/server/alpine-bootstrap.sh").read_text().strip()
+def copy_command(sha, tag, entry):
+    return r"""(set -eu; f=$(mktemp); trap 'rm -f "$f"' 0; u=https://github.com/riyan6/Astelo/releases/download/TAG/agent-setup.sh; if command -v curl >/dev/null; then curl -q -fsSL --proto =https --proto-redir =https --max-time 90 "$u" -o "$f"; else wget -qT 90 -O "$f" "$u"; fi; printf '%s  %s\n' 'SHA' "$f" | sha256sum -c -; ENTRY)""".replace("TAG",tag).replace("SHA",sha).replace("ENTRY",entry)
 line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
@@ -116,7 +119,7 @@ elif phase == "maintenance":
     import hashlib
     config=json.loads(pathlib.Path("/etc/astelo-agent/config.json").read_text())
     marker=hashlib.sha256((config["lineUid"]+"\n"+config["bindingId"]+"\n").encode()).hexdigest()
-    sha=hashlib.sha256(pathlib.Path("release/upgrade-agent.sh").read_bytes()).hexdigest()
+    sha=hashlib.sha256(pathlib.Path("release/agent-setup.sh").read_bytes()).hexdigest()
     tag=(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()
     for action in ("redeploy","uninstall"):
         h = {**headers, "If-Match": '"%s"' % network()["revision"]}
@@ -125,8 +128,8 @@ elif phase == "maintenance":
         res = conn.getresponse()
         assert res.status == 200, res.status
         command = json.load(res)["command"]
-        expected = r"""(set -eu; umask 077; BOOT tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/upgrade-agent.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && bash "$tmp" ACTION MARKER)"""
-        assert command == expected.replace("BOOT",bootstrap).replace("TAG",tag).replace("SHA",sha).replace("ACTION",action).replace("MARKER",marker)
+        expected = copy_command(sha, tag, 'sh "$f" '+action+' '+marker)
+        assert command == expected and len(command) <= 500
         pathlib.Path("/root/ci-"+action+".sh").write_text(command+"\n")
 elif phase == "low":
     write("lines", {"type":"VLESS","id":"L2","name":"Test","region":"日本","host":"low.example",
@@ -142,8 +145,9 @@ elif phase == "low":
     command = json.load(res)["command"]
     code = re.search(r"'([A-Za-z0-9_-]{43})'", command).group(1)
     sha = hashlib.sha256(pathlib.Path("release/install.sh").read_bytes()).hexdigest()
-    expected = r"""(set -eu; umask 077; BOOT tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/TAG/install.sh' -o "$tmp" && printf '%s  %s\n' 'SHA' "$tmp" | sha256sum -c - && printf '%s\n' 'CODE' | bash "$tmp" join --server 'https://127.0.0.1:18443')"""
-    assert command == expected.replace("BOOT",bootstrap).replace("TAG",(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()).replace("SHA",sha).replace("CODE",code)
+    tag=(next(pathlib.Path("release").glob("astelo-*-linux-amd64"))/"VERSION").read_text().strip()
+    expected=copy_command(sha,tag,r"""printf '%s\n' 'TICKET' | sh "$f" join 'https://127.0.0.1:18443'""".replace("TICKET",code))
+    assert command == expected and len(command) <= 500
     pathlib.Path("/root/ci-join.sh").write_text(command+"\n")
 else:
     state = network()
@@ -271,16 +275,18 @@ systemctl daemon-reload
 exercise low 4
 # Resolve reserved .example names only in this isolated fixture. The real
 # downloader validates TLS and never follows a redirect with its ticket.
-getent() {
-  if [[ $1 == ahosts && ${2:-} == low.example ]]; then
-    echo "127.0.0.1 STREAM"
-  elif [[ $1 == ahosts && ${2:-} == *.example ]]; then
-    echo "192.0.2.19 STREAM"
-  else
-    command getent "$@"
-  fi
-}
-export -f getent
+cat > "$fixture_bin/getent" <<'GETENT'
+#!/usr/bin/env bash
+set -eu
+if [[ $1 == ahosts && ${2:-} == low.example ]]; then
+  echo "127.0.0.1 STREAM"
+elif [[ $1 == ahosts && ${2:-} == *.example ]]; then
+  echo "192.0.2.19 STREAM"
+else
+  exec "$fixture_getent" "$@"
+fi
+GETENT
+chmod +x "$fixture_bin/getent"
 export CURL_CA_BUNDLE=/opt/astelo/local.crt
 # The same ticket must remain usable after a failed local preflight.
 python3 - <<'PY' &
@@ -344,6 +350,21 @@ sha256sum -c /root/ci-v9.sha256
 echo 'Verified second fixed listener in same process with unchanged local policy'
 exercise maintenance 4
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
+# A copied repair command updates an actual beta.12 binary without re-enrollment.
+systemctl stop astelo-agent
+systemctl reset-failed astelo-agent
+install -m 0755 "$2/beta12/astelo-agent" /opt/astelo/astelo-agent
+systemctl start astelo-agent
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+wait_port 8443 "$agent_pid"
+test "$(/opt/astelo/astelo-agent --version)" = v0.1.0-beta.12
+sh /root/ci-redeploy.sh
+check_agent 0000000000000400
+wait_port 981 "$agent_pid"
+wait_port 8443 "$agent_pid"
+sha256sum -c /root/ci-v9.sha256
+test "$(/opt/astelo/astelo-agent --version)" = "$(cat release/astelo-*-linux-amd64/VERSION)"
 if bash upgrade-agent.sh uninstall "$(printf '%064d' 0)"; then exit 1; fi
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 sha256sum "$cfg" /etc/systemd/system/astelo-agent.service /etc/systemd/system/astelo-agent.service.d/low-port.conf >> /root/ci-token.sha256

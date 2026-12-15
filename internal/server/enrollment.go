@@ -4,7 +4,6 @@ import (
 	"astral/internal/protocol"
 	"crypto/ed25519"
 	"database/sql"
-	_ "embed"
 	"fmt"
 	"net/url"
 	"regexp"
@@ -26,20 +25,17 @@ type enrollmentPlan struct {
 var releaseTag = regexp.MustCompile(`^v[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$`)
 var installerHash = regexp.MustCompile(`^[a-f0-9]{64}$`)
 
-//go:embed alpine-bootstrap.sh
-var alpineBootstrap string
-
+// 命令只传已验证的发行号、摘要及必要参数。安装判断由固定版本脚本负责。
 func agentCommand(body string) string {
-	return "(set -eu; umask 077; " + strings.TrimSpace(alpineBootstrap) + " " + body + ")"
+	return fmt.Sprintf(`(set -eu; f=$(mktemp); trap 'rm -f "$f"' 0; u=https://github.com/riyan6/Astelo/releases/download/%s/agent-setup.sh; if command -v curl >/dev/null; then curl -q -fsSL --proto =https --proto-redir =https --max-time 90 "$u" -o "$f"; else wget -qT 90 -O "$f" "$u"; fi; printf '%%s  %%s\n' '%s' "$f" | sha256sum -c -; %s)`, protocol.BuildVersion, protocol.AgentSetupSHA256, body)
 }
 
-// 命令中只有校验后的发行标识、SHA、管理地址和一次性随机票。线路名称等自由文本不进入 shell。
 func installCommand(origin, code string) string {
-	return agentCommand(fmt.Sprintf(`tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/install.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && printf '%%s\n' '%s' | bash "$tmp" join --server '%s'`, protocol.BuildVersion, protocol.InstallerSHA256, code, origin))
+	return agentCommand(fmt.Sprintf(`printf '%%s\n' '%s' | sh "$f" join '%s'`, code, origin))
 }
 
 func (t tx) plan(line string, manual int) enrollmentPlan {
-	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.InstallerSHA256) || len(t.signingKey) != ed25519.PrivateKeySize {
+	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentSetupSHA256) || len(t.signingKey) != ed25519.PrivateKeySize {
 		fail(503, "INSTALLER_UNAVAILABLE", "请使用带安装脚本校验值的官方发行版，或用原绑定文件安装")
 	}
 	u, e := url.Parse(t.origin)
@@ -98,13 +94,13 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 }
 
 func (p enrollmentPlan) digest() string {
-	return protocol.Hash(encode([]any{protocol.BuildVersion, protocol.InstallerSHA256, p}))
+	return protocol.Hash(encode([]any{protocol.BuildVersion, protocol.AgentSetupSHA256, p}))
 }
 
 // 只生成原机维护命令。指纹用于防止粘贴到其他入口，不是换绑或登录凭据。
 func (t tx) maintenanceCommand(line, action string) string {
 	require(action == "redeploy" || action == "uninstall", "请选择部署或卸载")
-	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentUpgradeSHA256) {
+	if !releaseTag.MatchString(protocol.BuildVersion) || !installerHash.MatchString(protocol.AgentSetupSHA256) {
 		fail(503, "INSTALLER_UNAVAILABLE", "请使用带入口维护脚本校验值的官方发行版")
 	}
 	var uid, binding string
@@ -115,7 +111,7 @@ func (t tx) maintenanceCommand(line, action string) string {
 		fail(409, "NOT_BOUND", "线路未绑定，请刷新后复制首次安装命令")
 	}
 	fingerprint := protocol.Hash([]byte(uid + "\n" + binding + "\n"))
-	return agentCommand(fmt.Sprintf(`tmp=$(mktemp); trap 'rm -f -- "$tmp"' EXIT; curl -q --proto '=https' --proto-redir '=https' -fsSL --retry 3 --connect-timeout 15 --max-time 90 'https://github.com/riyan6/Astelo/releases/download/%s/upgrade-agent.sh' -o "$tmp" && printf '%%s  %%s\n' '%s' "$tmp" | sha256sum -c - && bash "$tmp" %s %s`, protocol.BuildVersion, protocol.AgentUpgradeSHA256, action, fingerprint))
+	return agentCommand(fmt.Sprintf(`sh "$f" %s %s`, action, fingerprint))
 }
 
 // 该响应含短期票据，不能像普通配置修改那样把明文响应写入幂等缓存。

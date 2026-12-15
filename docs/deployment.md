@@ -9,7 +9,7 @@
 沿用原端口的普通远端转发无需更新 Agent。使用新增固定端口需要 beta.11 或更高版本的面板 Agent。若希望面板提供原机重装与卸载命令，请按[管理端升级说明](#upgrade-server)升到本版。使用官方发行版和可信 HTTPS，反代应完整转发 `/agent/` 路径及 Authorization 头，不记录请求头和响应正文。
 
 1. 面板保存线路，核对 **Agent 所在 VPS 地址**。在未绑定线路上点 **更多 → 复制 Agent 部署命令**。固定映射沿用本地监听端口，直连线路取已有规则端口；直连且还没有规则时，在面板填一个监听端口。
-2. 在对应入口机 root 终端粘贴执行（systemd 需 Bash、curl、sha256sum；[Alpine + OpenRC](#alpine) 可用 ash），能访问 GitHub Releases 和管理域名。**不必先运行 install.sh、issue 或传文件。** 命令含 10 分钟有效的单次票据，可能进入终端历史；勿发给别人。重新生成会使本线路旧票失效。
+2. 在对应入口机 root 终端粘贴执行，能访问 GitHub Releases 和管理域名；首段支持 sh / Bash 和 curl 或 wget，校验过的发行脚本会识别架构、systemd 或 [Alpine + OpenRC](#alpine)。**不必先运行 install.sh、issue 或传文件。** 命令含 10 分钟有效的单次票据，可能进入终端历史；勿发给别人。重新生成会使本线路旧票失效。
 3. 等待网页显示入口在线、已确认版本，再检查实际转发。无规则时不会凭空开启监听。后续加端口见[多端口说明](#multi-entry)。
 
 安装器按当前版本核对安装脚本和架构包，预检允许端口、网卡和管理端及所有入口的地址，确认后才兑换长期凭证。高端口使用普通服务用户；systemd 入口低端口仅在明确的单端口列表内允许，并对 Agent 服务配置 CAP_NET_BIND_SERVICE。不会更改 SSH、防火墙或其他服务。优先匹配 VPS 地址，无法匹配且仅有一个私网 IPv4 时按 NAT 处理；多网卡有歧义、DNS 解析失败或端口占用时停止，请核对线路。若管理域名在 CDN 后，请在本地 denyIPs 补充真实源站 IP；自动解析的地址是安装时快照，网络变化后要更新。
@@ -19,7 +19,7 @@
 <a id="alpine"></a>
 ### Alpine 入口
 
-Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理器的精简容器。管理机仍需 systemd 247+。在 root 的 ash 终端粘贴面板命令：如有缺失，会显示将通过 apk 安装的依赖，输入 y 才继续。依赖范围仅为 bash、ca-certificates、curl、jq、tar、gzip、coreutils、iproute2-minimal、iproute2-ss、flock、setpriv、su-exec。不会替换系统 init；已装的包不会随 Agent 卸载。低端口需逐个指定，非 root Agent 仅获得 CAP_NET_BIND_SERVICE；系统不支持安全降权时会在绑定前拒绝安装。先用空闲高端口验证。安装后用 `rc-service astelo-agent status` 查看状态，`rc-update show default` 检查自启，最近一次启动的日志位于 `/run/astelo-agent/current.log`；原机重装和卸载仍从线路的“更多”复制命令。下方 systemctl 手动操作不适用于 OpenRC。
+Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理器的精简容器。管理机仍需 systemd 247+。在 root 的 ash 终端粘贴面板命令：如有缺失，会显示将通过 apk 安装的依赖，输入 y 才继续。依赖范围仅为 bash、ca-certificates、curl、jq、tar、gzip、coreutils、iproute2-minimal、iproute2-ss、flock、setpriv、su-exec。不会替换系统 init；已装的包不会随 Agent 卸载。低端口需逐个指定，非 root Agent 仅获得 CAP_NET_BIND_SERVICE；系统不支持安全降权时会在绑定前拒绝安装。先用空闲高端口验证。安装后用 `rc-service astelo-agent status` 查看状态，`rc-update show default` 检查自启，最近一次启动的日志位于 `/run/astelo-agent/current.log`；原机重装和卸载仍从线路的“更多”复制同样简短的一行，脚本按本机状态处理，不需要再次绑定。下方 systemctl 手动操作不适用于 OpenRC。
 
 <a id="local-service"></a>
 ### 入口与落地在同一台 VPS
@@ -180,7 +180,7 @@ scp /root/astelo-secrets/{LINE-01.json,public.key} root@entry.example.com:/root/
 
 1. 进入 **落地管理 → 协议**，手动添加或粘贴一条 `ss://` 或 `vless://` 分享链接。浏览器本地解析，核对后才提交。不拉取订阅网址。只支持 Shadowsocks 和 Vless（TCP、REALITY、xtls-rprx-vision），不部署或转换代理协议。
 2. 新增或编辑转发，选入口与至少一个落地协议。首条默认当前，选中后只显示匹配项，清空恢复全部。Shadowsocks 的加密方式和密码须一致；Vless 的 SNI、UUID、Short ID 须一致。公钥不同会提示原客户端可能无法连接。地址和服务端口可不同。
-3. 拓扑和线路抽屉只在该转发已选候选中切换。旧转发升级后原样运行；首次编辑或切换前补录并勾选候选，不自动猜测凭据。变更已引用协议的地址、端口或认证参数请新增配置替换，再移除旧配置。延迟仍测节点默认 TCP 端点；协议端点不同时不借用默认读数。
+3. 拓扑和线路抽屉只在该转发已选候选中切换。旧转发升级后原样运行；首次编辑或切换前补录并勾选候选，不自动猜测凭据。变更已引用协议的地址、端口或认证参数请新增配置替换，再移除旧配置。延迟由入口 Agent 测量当前实际落地协议的 TCP 端口；只有同地址同端口才复用已有节点读数。
 
 管理端用原始签名密钥按用途派生独立密钥，以 AES-256-GCM 随机 nonce 加密配置，绑定配置编号、归属和服务端点。密码和 UUID 不回显、不下发 Agent；列表可看到配置名称、地址、公开参数及匹配关系。不要把秘密填入名称或备注。备份时按下方“手动备份与升级”同时保留 SQLite 一致性备份、原密钥与配置并分开加密保管。修改管理员登录密码不影响协议数据。**不要更换或重新生成签名密钥**：没有原密钥不能恢复，密钥不匹配会拒绝服务启动，本版不提供在线换钥。回退 beta.11 需连同旧程序恢复对应 v5 备份，先保存并核对升级后的写入。
 
@@ -281,7 +281,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 <a id="upgrade-agent"></a>
 ### 已有入口：仅更换 Agent
 
-需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.11 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
+需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.12 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
 
 也可以在已升级的管理端选择**线路管理 → 更多 → 复制 Agent 部署命令**，到原入口粘贴执行，保留绑定。下方命令是独立的版本升级方式，二选一即可。
 

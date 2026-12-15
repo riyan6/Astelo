@@ -47,18 +47,21 @@ jobs:
           bash -n upgrade-server.sh
           bash -n upgrade-agent.sh
           bash -n deploy/install.sh
-          sh -n internal/server/alpine-bootstrap.sh
+          sh -n scripts/agent-setup.sh
+          bash -n scripts/build-agent-setup.sh
           bash -n deploy/openrc/agent.sh
           sh -n deploy/openrc/astelo-agent
           sh -n deploy/openrc/launch
           bash -n scripts/test-openrc.sh
           bash scripts/package.sh "$TAG"
+          bash scripts/build-agent-setup.sh | cmp - release/agent-setup.sh
           cd release
           sha256sum -c SHA256SUMS
           for arch in amd64 arm64; do
             dir="astelo-$TAG-linux-$arch"
             tar xzf "$dir.tar.gz"
             test -s "$dir/dist/index.html"
+            cmp agent-setup.sh "$dir/agent-setup.sh"
             test -x "$dir/deploy/install.sh"
             for role in server agent; do
               go version -m "$dir/astelo-$role" | grep -F "GOARCH=$arch"
@@ -92,14 +95,18 @@ jobs:
             exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs "$1" -test.run "^TestPublicInterfaceRoute$" -test.v -test.count=1 -test.timeout 40s
           ' bash "$dir/agent.test" | tee "$dir/result"
           grep -Fq -- '--- PASS: TestPublicInterfaceRoute ' "$dir/result"
-      - name: Build the exact beta.9 Agent for in-place upgrade tests
+      - name: Build exact beta.9 and beta.12 programs for in-place upgrade tests
         run: |
           dir="$RUNNER_TEMP/beta9"
           mkdir "$dir"
           git archive 5223e4aa3395c59e076236093426d2bce8e792b3 | tar xf - -C "$dir"
-          cd "$dir"
-          CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-agent ./cmd/agent
-          CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-server ./cmd/server
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-agent ./cmd/agent)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.9" -o astelo-server ./cmd/server)
+          dir="$RUNNER_TEMP/beta12"
+          mkdir "$dir"
+          git archive a5bab808294dffcd24581a8c07147ccc5c98c84a | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.12" -o astelo-server ./cmd/server)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.12" -o astelo-agent ./cmd/agent)
       - name: Exercise the copied Agent commands on Alpine OpenRC
         run: bash scripts/test-openrc.sh
       - name: Test installation and management upgrade on systemd
@@ -111,10 +118,6 @@ jobs:
             git archive "${commits[$v]}" | tar xf - -C "$dir"
             (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.$v" -o astelo-server ./cmd/server)
           done
-          dir="$RUNNER_TEMP/beta12"
-          mkdir "$dir"
-          git archive a5bab808294dffcd24581a8c07147ccc5c98c84a | tar xf - -C "$dir"
-          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.12" -o astelo-server ./cmd/server)
           (cd "$RUNNER_TEMP/beta4" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.4" -o astelo-agent ./cmd/agent)
           (cd "$RUNNER_TEMP/beta6" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.6" -o astelo-agent ./cmd/agent)
           sudo bash scripts/test-install.sh github-runner "$RUNNER_TEMP"
@@ -127,6 +130,7 @@ jobs:
             release/install.sh
             release/upgrade-server.sh
             release/upgrade-agent.sh
+            release/agent-setup.sh
           if-no-files-found: error
   publish:
     if: >-
@@ -177,15 +181,17 @@ jobs:
           # Check the immutable ZIP digest before extraction, not just the inner manifest.
           gh api "$repo/actions/artifacts/$id/zip" > "$RUNNER_TEMP/packages.zip"
           echo "${digest#sha256:}  $RUNNER_TEMP/packages.zip" | sha256sum -c -
-          diff -u <(printf '%s\n' SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh "astelo-$tag-linux-"{amd64,arm64}.tar.gz | sort) \
+          diff -u <(printf '%s\n' SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh agent-setup.sh "astelo-$tag-linux-"{amd64,arm64}.tar.gz | sort) \
             <(unzip -Z1 "$RUNNER_TEMP/packages.zip" | sort)
           unzip -q "$RUNNER_TEMP/packages.zip" -d release
           for script in install.sh upgrade-server.sh upgrade-agent.sh; do
             grep -Fxq "tag=$tag" "$script"
             cmp "$script" "release/$script"
           done
+          bash scripts/build-agent-setup.sh | cmp - release/agent-setup.sh
           for arch in amd64 arm64; do
             dir="astelo-$tag-linux-$arch"
+            tar xOf "release/$dir.tar.gz" "$dir/agent-setup.sh" | cmp - release/agent-setup.sh
             test "$(tar xOf "release/$dir.tar.gz" "$dir/VERSION")" = "$tag"
             for script in install.sh upgrade-server.sh upgrade-agent.sh; do
               tar xOf "release/$dir.tar.gz" "$dir/$script" | cmp - "$script"
@@ -209,4 +215,4 @@ jobs:
           if [[ $TAG == *-* ]]; then flags+=(--prerelease); fi
           gh release create "$TAG" --verify-tag "${flags[@]}" \
             --title "Astelo $TAG" --notes-file ../docs/release-notes.md \
-            *.tar.gz SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh
+            *.tar.gz SHA256SUMS install.sh upgrade-server.sh upgrade-agent.sh agent-setup.sh

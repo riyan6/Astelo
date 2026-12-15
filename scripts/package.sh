@@ -11,35 +11,35 @@ done
 out="$PWD/release"
 mkdir -p "$out"
 cp install.sh upgrade-server.sh upgrade-agent.sh "$out/"
+bash scripts/build-agent-setup.sh > "$out/agent-setup.sh"
+sh -n "$out/agent-setup.sh"
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export CGO_ENABLED=0 GOOS=linux
 if command -v sha256sum >/dev/null; then
-  agent_sha=$(sha256sum upgrade-agent.sh | cut -d" " -f1)
-  installer_sha=$(sha256sum install.sh | cut -d" " -f1)
+  setup_sha=$(sha256sum "$out/agent-setup.sh" | cut -d" " -f1)
 else
-  agent_sha=$(shasum -a 256 upgrade-agent.sh | cut -d" " -f1)
-  installer_sha=$(shasum -a 256 install.sh | cut -d" " -f1)
+  setup_sha=$(shasum -a 256 "$out/agent-setup.sh" | cut -d" " -f1)
 fi
 for arch in amd64 arm64; do
   name=astelo-$tag-linux-$arch
   dest="$tmp/$name"
   mkdir -p "$dest"
   for role in server agent; do
-    GOARCH="$arch" go build -trimpath -ldflags="-s -w -X astral/internal/protocol.BuildVersion=$tag -X astral/internal/protocol.InstallerSHA256=$installer_sha -X astral/internal/protocol.AgentUpgradeSHA256=$agent_sha" \
+    GOARCH="$arch" go build -trimpath -ldflags="-s -w -X astral/internal/protocol.BuildVersion=$tag -X astral/internal/protocol.AgentSetupSHA256=$setup_sha" \
       -o "$dest/astelo-$role" "./cmd/$role"
   done
   cp -R dist deploy "$dest/"
   cp docs/deployment.md "$dest/"
   cp -R docs "$dest/"
-  cp README.md install.sh upgrade-server.sh upgrade-agent.sh "$dest/"
+  cp README.md install.sh upgrade-server.sh upgrade-agent.sh "$out/agent-setup.sh" "$dest/"
   printf '%s\n' "$tag" > "$dest/VERSION"
   COPYFILE_DISABLE=1 tar -czf "$out/$name.tar.gz" -C "$tmp" "$name"
 done
 cd "$out"
 if command -v sha256sum >/dev/null; then
-  sha256sum astelo-"$tag"-linux-{amd64,arm64}.tar.gz install.sh upgrade-server.sh upgrade-agent.sh > SHA256SUMS
+  sha256sum astelo-"$tag"-linux-{amd64,arm64}.tar.gz install.sh upgrade-server.sh upgrade-agent.sh agent-setup.sh > SHA256SUMS
 else
-  shasum -a 256 astelo-"$tag"-linux-{amd64,arm64}.tar.gz install.sh upgrade-server.sh upgrade-agent.sh > SHA256SUMS
+  shasum -a 256 astelo-"$tag"-linux-{amd64,arm64}.tar.gz install.sh upgrade-server.sh upgrade-agent.sh agent-setup.sh > SHA256SUMS
 fi
 cat SHA256SUMS
