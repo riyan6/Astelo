@@ -3,7 +3,7 @@
 set +x
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.15
+tag=v0.1.0-beta.16
 repo=https://github.com/riyan6/Astelo
 server=/opt/astelo/astelo-server
 secrets=/root/astelo-secrets

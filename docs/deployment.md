@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.15` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.16` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -36,7 +36,7 @@ Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理�
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.15/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.16/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -84,7 +84,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.15
+  tag=v0.1.0-beta.16
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -104,7 +104,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.15-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.16-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -281,7 +281,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 <a id="upgrade-agent"></a>
 ### 已有入口：仅更换 Agent
 
-需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.14 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
+需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.15 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
 
 也可以在已升级的管理端选择**线路管理 → 更多 → 复制 Agent 部署命令**，到原入口粘贴执行，保留绑定。下方命令是独立的版本升级方式，二选一即可。
 
@@ -292,7 +292,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.15
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.16
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -310,7 +310,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 正常空闲时收到管理端响应后等 5 秒并加 0–199 毫秒抖动。首次上线、应用结果仍可立即同步，异常有退避。正常在线时每分钟发起一轮延迟采样；管理端关闭探测、时钟偏差、网络中断或长任务都可能导致缺测。
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 至 beta.14 升至 beta.15
+### 已有管理机：从 beta.1 至 beta.15 升至 beta.16
 
 适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
@@ -323,7 +323,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.15
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.16
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
@@ -332,6 +332,8 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 ```
 
 脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线检查 SQLite 并在需要时迁移到版本 8，保留既有线路、映射和规则；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。beta.12 及更早版本不能直接打开版本 8 的数据库。beta.14 的订阅新增了成员和排序字段，若回退到 beta.13，请恢复升级前的配套备份。
+
+beta.15 用户只需更新管理端并刷新页面。原 Clash 链接继续可用，不用更新入口 Agent。若已有反代只放行了 .yaml，需同时允许 /clash/ 下的 .txt。
 
 beta.14 用户只需更新管理端并强制刷新页面。不需要更新 Agent 或重新配置转发。
 
@@ -348,7 +350,9 @@ beta.12 用户只需更新管理端；原入口 Agent 仍使用同样的同步�
 3. 在「订阅管理」选择模板、分流规则和兜底策略。面板自动带入启用规则及 MATCH 引用的所有组、嵌套成员和节点；订阅内拖动组可单独指定顺序。停用或未选中的规则不会引入凭据。模板只填写 YAML 开头。节点使用转发名称，重名用序号区分，实际入口端口单独写入 port。
 4. beta.13 旧订阅保留原先选中的节点范围和附加策略组（即使策略组为“全部”也不会扩大范围）。如需切换，在编辑订阅中点「改用策略组节点」，核对数量后保存，此时不再保留旧的额外组和节点限制。
 
-保存后点「复制订阅链接」，在 Clash / Mihomo 客户端按 URL 导入；已有反代须将 `/clash/*.yaml` 与面板一起转发至管理端。面板登录不是客户端刷新订阅的前置条件，链接本身包含访问凭据，请不要公开。停用或重置链接会让旧地址失效。
+保存后在「订阅管理 → 更多」选择「复制 Clash 订阅链接」或「复制 v2rayN 订阅链接」，按 URL 导入客户端。Clash 获取完整 YAML，v2rayN 获取同一批转发入口节点（每行一个分享链接，整体 Base64 编码）。反代须将 `/clash/` 下的 `.yaml` 和 `.txt` 原样转发到管理端。客户端刷新不需要登录，链接本身包含访问凭据，请不要公开。停用或重置会同时使两种旧链接失效。
+
+如需直接连接落地，在「落地管理 → 协议」点该条配置旁的「导出协议链接」。复制的是使用实际服务地址和端口的 `ss://` 或 `vless://`，不是入口订阅 URL。链接含凭据，不会随订阅更新或失效。
 
 ### 手动备份与升级
 

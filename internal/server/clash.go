@@ -178,10 +178,11 @@ func (t tx) clashLink(id, method string) (int, any) {
 	default:
 		fail(405, "METHOD_NOT_ALLOWED", "不支持此操作")
 	}
-	return http.StatusOK, M{"path": "/clash/" + token + ".yaml"}
+	base := "/clash/" + token
+	return http.StatusOK, M{"path": base + ".yaml", "v2raynPath": base + ".txt"}
 }
 
-func (s *Server) clashYAML(w http.ResponseWriter, r *http.Request) {
+func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
@@ -192,14 +193,19 @@ func (s *Server) clashYAML(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name := strings.TrimPrefix(r.URL.Path, "/clash/")
-	token, ok := strings.CutSuffix(name, ".yaml")
+	token, ext, _ := strings.Cut(name, ".")
+	if len(token) != 43 || (ext != "yaml" && ext != "txt") {
+		http.NotFound(w, r)
+		return
+	}
 	decoded, err := base64.RawURLEncoding.DecodeString(token)
-	if !ok || len(token) != 43 || err != nil || len(decoded) != 32 ||
+	if err != nil || len(decoded) != 32 ||
 		base64.RawURLEncoding.EncodeToString(decoded) != token {
 		http.NotFound(w, r)
 		return
 	}
 	var content []byte
+	contentType := "application/yaml; charset=utf-8"
 	e := s.transact(func(t tx) {
 		var id string
 		if !t.scan("select subscription_id from clash_links where token_hash=?", []any{protocol.Hash([]byte(token))}, &id) {
@@ -207,13 +213,19 @@ func (s *Server) clashYAML(w http.ResponseWriter, r *http.Request) {
 		}
 		c := t.clashState().Library
 		i := slices.IndexFunc(c.Subscriptions, func(sub clashSubscription) bool { return sub.ID == id })
-		if i >= 0 {
+		if i < 0 {
+			return
+		}
+		if ext == "txt" {
+			contentType = "text/plain; charset=utf-8"
+			content = t.v2rayNRender(c, c.Subscriptions[i])
+		} else {
 			content = t.clashRender(c, c.Subscriptions[i])
 		}
 	})
 	if e != nil {
-		// GET 的 URL 是凭据，不应写入应用日志；错误细节也可能包含 YAML 内容。
-		log.Printf("clash subscription generation failed: %T", e)
+		// URL 和订阅内容都含凭据，不能写入应用日志。
+		log.Printf("subscription generation failed: %T", e)
 		http.Error(w, "Subscription unavailable", http.StatusServiceUnavailable)
 		return
 	}
@@ -221,7 +233,7 @@ func (s *Server) clashYAML(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	w.Header().Set("Content-Type", "application/yaml; charset=utf-8")
+	w.Header().Set("Content-Type", contentType)
 	w.Header().Set("Content-Length", fmt.Sprint(len(content)))
 	if r.Method == http.MethodGet {
 		_, _ = w.Write(content)
@@ -235,15 +247,12 @@ type generatedClash struct {
 	Rules     []string     `yaml:"rules"`
 }
 
-func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
-	cfg := generatedClash{Proxies: []M{}, Groups: []M{}, Providers: map[string]M{}}
-	groups := c.selectedPolicies(sub)
+// 两种订阅共享节点范围、对外端点、顺序和重名处理，不能绕过旧订阅的节点限制。
+func (t tx) subscriptionNodes(sub clashSubscription, groups []clashPolicy) []clashChoice {
 	available := t.clashChoices()
 	byID := map[string]clashChoice{}
-	policies := map[string]clashPolicy{}
 	used := map[string]bool{}
 	for _, p := range groups {
-		policies[p.ID] = p
 		used[p.Name] = true
 	}
 	// 当组或转发重名时按稳定的转发顺序分配序号，不把端口混进显示名。
@@ -263,17 +272,29 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 		used[n.Name] = true
 		byID[n.ID] = n
 	}
+	nodes := make([]clashChoice, 0, len(routes))
+	for _, id := range routes {
+		if n, ok := byID[id]; ok {
+			nodes = append(nodes, n)
+		}
+	}
+	return nodes
+}
+
+func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
+	cfg := generatedClash{Proxies: []M{}, Groups: []M{}, Providers: map[string]M{}}
+	groups := c.selectedPolicies(sub)
+	policies := map[string]clashPolicy{}
+	for _, p := range groups {
+		policies[p.ID] = p
+	}
 	sets := map[string]clashSet{}
 	for _, set := range c.Sets {
 		sets[set.ID] = set
 	}
 	nodeNames := map[string]string{}
 	allNames := []string{}
-	for _, id := range routes {
-		n := byID[id]
-		if n.ID == "" {
-			continue
-		}
+	for _, n := range t.subscriptionNodes(sub, groups) {
 		_, p := t.readProfile(n.active)
 		node := M{"name": n.Name, "server": n.host, "port": n.port, "udp": false}
 		switch p.Protocol {
@@ -282,17 +303,13 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 		case "Vless":
 			node["type"], node["network"], node["tls"] = "vless", "tcp", true
 			node["uuid"], node["flow"], node["servername"] = p.UUID, "xtls-rprx-vision", p.SNI
-			fp := p.Fingerprint
-			if fp == "" {
-				fp = "chrome"
-			}
-			node["client-fingerprint"] = fp
+			node["client-fingerprint"] = p.clientFingerprint()
 			node["reality-opts"] = M{"public-key": p.PublicKey, "short-id": p.ShortID}
 		default:
 			continue
 		}
 		cfg.Proxies = append(cfg.Proxies, node)
-		nodeNames[id] = n.Name
+		nodeNames[n.ID] = n.Name
 		allNames = append(allNames, n.Name)
 	}
 	target := func(id string) string {

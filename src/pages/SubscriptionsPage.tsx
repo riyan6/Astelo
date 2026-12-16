@@ -10,10 +10,11 @@ import { OrderedChoices, OrderedTableRow, SortScope } from "@/components/subscri
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Drawer, DrawerContent, DrawerDescription, DrawerFooter, DrawerHeader, DrawerTitle } from "@/components/ui/drawer"
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
+import { copyLink } from "@/lib/copy-link"
 import { api, newId } from "@/lib/network"
 import {
   builtins, entries, freshItem, includedPolicies, includedRules, matchTypes, named,
@@ -22,7 +23,7 @@ import {
 } from "@/lib/subscriptions"
 
 const pages = {
-  subscriptions:{title:"Clash 订阅",item:"订阅",columns:["订阅名称","配置模板","节点","策略组","规则","兜底策略"],note:"将链接导入 Clash、Mihomo 或 Clash Claw。客户端刷新时会获取最新配置。"},
+  subscriptions:{title:"订阅管理",item:"订阅",columns:["订阅名称","配置模板","节点","策略组","规则","兜底策略"],note:"在「更多」中复制订阅链接。Clash 包含完整配置，v2rayN 只包含节点。"},
   rules:{title:"分流规则",item:"规则",columns:["顺序","匹配类型","匹配内容","目标策略","状态"],note:"拖动左侧手柄调整匹配顺序，首条命中即停止。MATCH 始终在最后。"},
   policies:{title:"策略组",item:"策略",columns:["顺序","策略名称","类型","成员范围","检测地址","检测周期"],note:"拖动左侧手柄调整默认导出顺序。成员可以是转发、内置策略或其他策略组。"},
   sets:{title:"规则集",item:"规则集",columns:["规则集名称","来源","行为","格式","条目 / 地址","更新周期"],note:"在规则管理中选择 RULE-SET 引用。仅导出订阅实际用到的规则集。"},
@@ -248,9 +249,9 @@ export default function SubscriptionsPage({section}:{section:Section}) {
       toast.error(e instanceof Error?e.message:"顺序保存失败")
     } finally { setSaving(false) }
   }
-  async function linkAction(sub:Subscription,mode:"copy"|"download"|"rotate"|"disable") {
-    if(mode==="rotate" && links[sub.id] && !window.confirm("旧订阅链接会立刻失效，确定重置？")) return
-    if(mode==="disable" && !window.confirm("停用后客户端将无法刷新这个订阅，确定停用？")) return
+  async function linkAction(sub:Subscription,mode:"clash"|"v2rayn"|"download"|"rotate"|"disable") {
+    if(mode==="rotate" && links[sub.id] && !window.confirm("Clash 和 v2rayN 的旧链接会同时失效，确定重置？")) return
+    if(mode==="disable" && !window.confirm("Clash 和 v2rayN 都将无法刷新这个订阅，确定停用？")) return
     const path="clash/links/"+encodeURIComponent(sub.id)
     setSaving(true)
     try {
@@ -260,19 +261,23 @@ export default function SubscriptionsPage({section}:{section:Section}) {
         toast.success("链接已停用")
         return
       }
-      const link=await api<{path:string}>(path,mode==="rotate"?"POST":"GET",mode==="rotate"?{}:undefined)
-      if(mode==="rotate") setView(current=>current?{...current,links:{...current.links,[sub.id]:true}}:current)
-      const fullURL=new URL(link.path,window.location.origin).href
+      const url=api<{path:string;v2raynPath:string}>(path,mode==="rotate"?"POST":"GET",mode==="rotate"?{}:undefined).then(link=>{
+        if(mode==="rotate") setView(current=>current?{...current,links:{...current.links,[sub.id]:true}}:current)
+        const target=mode==="v2rayn"?link.v2raynPath:link.path
+        if(!target) throw Error("未获取到订阅链接，请检查管理端版本")
+        return new URL(target,window.location.origin).href
+      })
       if(mode==="download") {
         const a=document.createElement("a")
-        a.href=fullURL
+        a.href=await url
         a.download=sub.name+".yaml"
         a.referrerPolicy="no-referrer"
         a.click()
         return
       }
-      try { await navigator.clipboard.writeText(fullURL); toast.success("订阅链接已复制") }
-      catch { setLinkOpen(fullURL) }
+      const manual=await copyLink(url)
+      if(manual) setLinkOpen(manual)
+      else toast.success((mode==="v2rayn"?"v2rayN":"Clash")+" 订阅链接已复制")
     } catch (e) { toast.error(e instanceof Error?e.message:"订阅链接操作失败") }
     finally { setSaving(false) }
   }
@@ -297,17 +302,21 @@ export default function SubscriptionsPage({section}:{section:Section}) {
             {rowCells(row,db,nodes).map((cell,k)=><TableCell key={k} title={typeof cell==="string"?cell:undefined} className={"max-w-72 truncate "+(!k&&row.kind!=="rules"&&row.kind!=="policies"?"pl-4 font-medium":"")}>{cell}</TableCell>)}
             <TableCell className="sticky right-0 bg-card pr-3 text-right shadow-[-1px_0_var(--border)]">
               <div className="flex items-center justify-end gap-1">
-                {row.kind==="subscriptions"&&(links[row.id]?<>
-                  <Button variant="outline" size="sm" disabled={saving} onClick={()=>void linkAction(row,"copy")}><CopyIcon/>复制订阅链接</Button>
+                {row.kind==="subscriptions"&&(links[row.id]?
                   <DropdownMenu>
-                    <DropdownMenuTrigger render={<Button size="icon-sm" variant="ghost" aria-label="订阅链接操作" disabled={saving}/>}><EllipsisIcon/></DropdownMenuTrigger>
-                    <DropdownMenuContent align="end">
+                    <DropdownMenuTrigger aria-label={row.name+"更多操作"} render={<Button size="sm" variant="ghost" title="更多操作" disabled={saving}/>}>
+                      <EllipsisIcon/><span className="hidden @xl/main:inline">更多</span>
+                    </DropdownMenuTrigger>
+                    <DropdownMenuContent align="end" className="w-52">
+                      <DropdownMenuItem onClick={()=>void linkAction(row,"clash")}><CopyIcon/>复制 Clash 订阅链接</DropdownMenuItem>
+                      <DropdownMenuItem onClick={()=>void linkAction(row,"v2rayn")}><CopyIcon/>复制 v2rayN 订阅链接</DropdownMenuItem>
                       <DropdownMenuItem onClick={()=>void linkAction(row,"download")}><DownloadIcon/>下载 YAML</DropdownMenuItem>
+                      <DropdownMenuSeparator/>
                       <DropdownMenuItem onClick={()=>void linkAction(row,"rotate")}>重置订阅链接</DropdownMenuItem>
                       <DropdownMenuItem variant="destructive" onClick={()=>void linkAction(row,"disable")}>停用订阅链接</DropdownMenuItem>
                     </DropdownMenuContent>
                   </DropdownMenu>
-                </>:<Button variant="outline" size="sm" disabled={saving} onClick={()=>void linkAction(row,"rotate")}>启用订阅链接</Button>)}
+                :<Button variant="outline" size="sm" disabled={saving} onClick={()=>void linkAction(row,"rotate")}>启用订阅链接</Button>)}
                 {row.kind==="rules"&&<Button size="icon-sm" variant="ghost" title={row.enabled?"停用":"启用"} aria-label={row.enabled?"停用":"启用"} disabled={saving}
                   onClick={()=>void persistEdit(applyItem(db,{...row,enabled:!row.enabled}))}><PowerIcon/></Button>}
                 <Button size="icon-sm" variant="ghost" title="编辑" aria-label="编辑" disabled={saving} onClick={()=>change(row)}><PencilIcon/></Button>
@@ -345,8 +354,8 @@ export default function SubscriptionsPage({section}:{section:Section}) {
     <Drawer open={!!linkOpen} onOpenChange={open=>{if(!open)setLinkOpen("")}} swipeDirection={mobile?"down":"right"}>
       <DrawerContent style={mobile?{}:{width:"min(36rem, 94vw)"}}>
         <DrawerHeader>
-          <DrawerTitle>订阅链接</DrawerTitle>
-          <DrawerDescription>可复制到 Clash、Mihomo 或 Clash Claw 的订阅地址。</DrawerDescription>
+          <DrawerTitle>{linkOpen.endsWith(".txt")?"v2rayN":"Clash"} 订阅链接</DrawerTitle>
+          <DrawerDescription>浏览器未允许自动复制，请手动复制下方地址。</DrawerDescription>
         </DrawerHeader>
         <div className="p-4"><Field label="URL"><Input value={linkOpen} readOnly onFocus={e=>e.currentTarget.select()}/></Field></div>
         <DrawerFooter><Button onClick={()=>setLinkOpen("")}>完成</Button></DrawerFooter>

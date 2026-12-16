@@ -23,7 +23,7 @@ const cookieName = "__Host-astral"
 
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("/clash/", s.clashYAML)
+	mux.HandleFunc("/clash/", s.subscription)
 	mux.HandleFunc("/api/", s.api)
 	mux.HandleFunc("/agent/", s.api)
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(200) })
@@ -126,6 +126,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				switch {
 				case strings.HasPrefix(path, "clash/links/"):
 					status, body = t.clashLink(strings.TrimPrefix(path, "clash/links/"), r.Method)
+				case r.Method == "POST" && strings.HasPrefix(path, "profiles/") && strings.HasSuffix(path, "/export"):
+					id := strings.TrimSuffix(strings.TrimPrefix(path, "profiles/"), "/export")
+					body = t.exportProfile(id)
 				case r.Method == "POST" && strings.HasPrefix(path, "lines/") && strings.HasSuffix(path, "/enrollment"):
 					line := strings.TrimSuffix(strings.TrimPrefix(path, "lines/"), "/enrollment")
 					body = t.enrollment(line, r.Header.Get("If-Match"), b)

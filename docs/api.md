@@ -22,14 +22,16 @@
 |POST /latency/refresh，GET /latency/refresh/{id}|空对象刷新全部，也可指定 lineId，任务有效期 60 秒|
 |GET /clash，PUT /clash|查询或保存订阅管理配置（JSON，最大 1 MiB）|
 |GET、POST、DELETE /clash/links/{id}|读取、生成/重置或停用订阅链接|
+|POST /profiles/{id}/export|按需导出单个落地协议的直连分享链接|
 
-## Clash / Mihomo 订阅
+## Clash / Mihomo 与 v2rayN 订阅
 
 - 管理员在「配置模板」填写 YAML 开头，再组合启用的转发、策略组和规则。支持 Shadowsocks 与 Vless REALITY Vision。策略组与规则保留配置顺序，最后自动加入 MATCH。保存后可直接复制订阅 URL，不显示文件正文。
 - `GET /api/v1/clash` 返回 revision、library、nodes 和 links。PUT 同接口提交 revision 与完整 library；版本冲突返回 409，重新读取后编辑。提交 origin 和 CSRF 与其他管理写入一致。
-- `GET /api/v1/clash/links/{id}` 返回相对 path。首次创建订阅自动创建链接。POST 传空对象会生成新 URL 并让旧 URL 立即失效；DELETE 停用，返回 204。
+- `GET /api/v1/clash/links/{id}` 返回相对路径 `path`（原 Clash URL）和 `v2raynPath`。首次创建订阅自动创建链接。两种格式共用同一个令牌；POST 传空对象会生成新 URL 并让两种旧 URL 立即失效；DELETE 同时停用，返回 204。
 - 客户端直接 GET `/clash/{token}.yaml`，无需管理员登录。请求会使用已保存的模板原文、当前启用的转发和正在选择的落地协议生成 YAML。订阅节点地址为对外入口地址和端口，禁用的转发不输出。规则集由客户端按配置更新，主控不请求其 URL。
-- URL 本身就是读取权限，只分享给订阅使用者；失效链接返回 404。主控不记录 URL 或 YAML 内容。若反向代理开启访问日志，请不要记录 `/clash/` 下的请求路径或应答体。使用现有 HTTPS 域名，不需要从公网开放 Go 服务的端口。
+- v2rayN 直接 GET `/clash/{token}.txt`，按 Clash 相同的范围、顺序、名称和对外入口输出节点，不含模板、规则和策略组。每行一条 `ss://` 或 `vless://`，用换行符分隔后整体做标准 Base64 编码（不是加密），无节点时正文为空。
+- URL 本身就是读取权限，只分享给订阅使用者；失效链接返回 404。主控不记录 URL 或订阅正文。若反向代理开启访问日志，请不要记录 `/clash/` 下的请求路径或应答体。使用现有 HTTPS 域名，不需要从公网开放 Go 服务的端口。
 - 有订阅配置时请保留数据库和原签名密钥备份（不含在 JSON 业务备份里）。升级只涉及主控，Agent 和现有转发规则不变。
 
 ## 写入约定
@@ -84,6 +86,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 - POST /profiles：请求体含 exitId、protocol、host、port 和可选 name。Shadowsocks 需 method、password；Vless 固定为 TCP REALITY Vision，需 uuid、sni、publicKey，可传 shortId、fingerprint、spiderX。返回 ids[0]。PUT /profiles/{id} 同结构，原协议不变时密码或 UUID 留空沿用。DELETE 不带正文；引用中的配置禁止删除或原地更换关键参数。
 - GET /network 的 exits[].profiles 提供 id、公开参数以及只读 matchKey，永不返回 password 或 uuid。不要将凭据放入名称、URL 或日志。含协议时 GET /backup 返回 409 DATABASE_BACKUP_REQUIRED，请备份数据库与签名密钥。
+- `POST /profiles/{id}/export` 传 `{}`，沿用登录会话、同源和 CSRF 校验，不改变配置。仅返回指定协议的 `link`（含凭据），使用该协议真实服务地址与端口，不经过转发入口；复制后为独立静态链接，不受订阅停用或重置影响。
 - POST /rules 或 PUT /rules/{id} 必须指定 1–256 个不重复的 profileIds，当前 profileId 必须在其中，且归属 exitId。Shadowsocks 的加密方式、密码或 Vless 的 SNI、UUID、Short ID 不一致时返回 422 PROFILE_MISMATCH。服务地址与端口不参与匹配。Vless 公钥不同客户端可能连不上。
 - POST /rules/{id}/switch 只能选已绑定候选；旧规则先编辑录入固定候选。入站和下发仅做 TCP 转发，快照中 exitUid 为当前协议 ID（旧规则为落地 UID），不携带密码和 UUID。
 

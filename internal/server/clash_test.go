@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -87,6 +88,24 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 		t.Fatal("login did not issue CSRF")
 	}
 	csrf = tokens.CSRFToken
+	exportAPI := "/api/v1/profiles/" + v1ID + "/export"
+	request("POST", exportAPI, M{}, false, 401)
+	request("GET", exportAPI, nil, true, 404)
+	savedCSRF := csrf
+	csrf = ""
+	request("POST", exportAPI, M{}, true, 403)
+	csrf = savedCSRF
+	request("POST", "/api/v1/profiles/missing/export", M{}, true, 422)
+	resp, direct := request("POST", exportAPI, M{}, true, 200)
+	var exported struct{ Link string }
+	if json.Unmarshal(direct, &exported) != nil || !strings.Contains(resp.Header.Get("Cache-Control"), "no-store") ||
+		!strings.HasPrefix(exported.Link, "vless://"+v1.UUID+"@v1.example:19002?") || !strings.HasSuffix(exported.Link, "#B") {
+		t.Fatal("profile export must use the individual service endpoint and fall back to the landing name")
+	}
+	_, network := request("GET", "/api/v1/network", nil, true, 200)
+	if bytes.Contains(network, []byte(v1.UUID)) || bytes.Contains(network, []byte(ss.Password)) || bytes.Contains(network, []byte("vless://")) {
+		t.Fatal("network list leaked private profile fields")
+	}
 	_, b = request("GET", "/api/v1/clash", nil, true, 200)
 	var choices struct{ Nodes []clashChoice }
 	if err := json.Unmarshal(b, &choices); err != nil || len(choices.Nodes) != 2 || strings.Contains(string(b), ss.Password) || strings.Contains(string(b), v1.UUID) {
@@ -106,8 +125,9 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	readLink := func(method string, body any) string {
 		t.Helper()
 		_, raw := request(method, linkAPI, body, true, 200)
-		var result struct{ Path string }
+		var result struct{ Path, V2raynPath string }
 		if json.Unmarshal(raw, &result) != nil || !strings.HasPrefix(result.Path, "/clash/") ||
+			result.V2raynPath != strings.TrimSuffix(result.Path, ".yaml")+".txt" ||
 			!strings.HasSuffix(result.Path, ".yaml") || len(result.Path) != len("/clash/")+43+len(".yaml") ||
 			strings.Contains(result.Path, ss.Password) || strings.Contains(result.Path, "s1/") {
 			t.Fatal("subscription URL is not an opaque path")
@@ -115,6 +135,45 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 		return result.Path
 	}
 	link := readLink("GET", nil)
+	txt := strings.TrimSuffix(link, ".yaml") + ".txt"
+	request("POST", txt, nil, false, 405)
+	request("GET", txt+".yaml", nil, false, 404)
+	request("GET", "/clash/"+strings.Repeat("A", 43)+".txt", nil, false, 404)
+	getLinks := func(count int) []*url.URL {
+		t.Helper()
+		resp, raw := request("GET", txt, nil, false, 200)
+		decoded, err := base64.StdEncoding.Strict().DecodeString(string(raw))
+		if err != nil || bytes.ContainsAny(raw, "\r\n") || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" ||
+			!strings.Contains(resp.Header.Get("Cache-Control"), "no-store") {
+			t.Fatal("invalid v2rayN encoding or cache headers")
+		}
+		if len(decoded) == 0 && count == 0 {
+			return nil
+		}
+		lines := strings.Split(string(decoded), "\n")
+		if len(lines) != count {
+			t.Fatalf("expected %d subscription links, got %d", count, len(lines))
+		}
+		links := make([]*url.URL, len(lines))
+		for i, line := range lines {
+			u, err := url.Parse(line)
+			if err != nil || (u.Scheme != "ss" && u.Scheme != "vless") {
+				t.Fatal("invalid node link")
+			}
+			links[i] = u
+		}
+		return links
+	}
+	feed := getLinks(2)
+	authSS, err := base64.RawURLEncoding.DecodeString(feed[0].User.Username())
+	if err != nil || string(authSS) != ss.Method+":"+ss.Password || feed[0].Host != "external.example:4430" ||
+		feed[0].Fragment != "香港" || feed[1].Host != "other-entry.example:8444" || feed[1].Fragment != "香港 (2)" ||
+		feed[1].User.Username() != v1.UUID || feed[1].Query().Get("pbk") != v1.PublicKey ||
+		feed[1].Query().Get("fp") != "chrome" || feed[1].Query().Get("sid") != v1.ShortID ||
+		feed[1].Query().Get("sni") != v1.SNI || feed[1].Query().Get("flow") != "xtls-rprx-vision" ||
+		feed[1].Query().Get("security") != "reality" || feed[1].Query().Get("type") != "tcp" {
+		t.Fatal("v2rayN must contain correctly named public endpoints and active credentials")
+	}
 	request("GET", linkAPI, nil, false, 401)
 	request("GET", "/clash/"+strings.Repeat("A", 43)+".yaml", nil, false, 404)
 	request("GET", "/clash/unknown.yaml", nil, false, 404)
@@ -149,7 +208,8 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	edit.Library.Templates[0].Header = "# 更新的开头\n" + header
 	request("PUT", "/api/v1/clash", edit, true, 200)
 	p := getYAML(edit.Library.Templates[0].Header)
-	if p.Proxies[1]["reality-opts"].(map[string]any)["public-key"] != v2.PublicKey || readLink("GET", nil) != link {
+	if p.Proxies[1]["reality-opts"].(map[string]any)["public-key"] != v2.PublicKey || readLink("GET", nil) != link ||
+		getLinks(2)[1].Query().Get("pbk") != v2.PublicKey {
 		t.Fatal("refresh did not resolve the current active profile with the unchanged URL")
 	}
 	if p.Proxies[0]["name"] != "香港" || p.Proxies[1]["name"] != "香港 (2)" ||
@@ -179,7 +239,8 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	edit.Library.Subscriptions[0].Nodes = []string{choices.Nodes[0].ID}
 	request("PUT", "/api/v1/clash", edit, true, 200)
 	p = getYAML(edit.Library.Templates[0].Header)
-	if len(p.Proxies) != 1 || p.Proxies[0]["server"] != "external.example" || readLink("GET", nil) != link {
+	if len(p.Proxies) != 1 || p.Proxies[0]["server"] != "external.example" || readLink("GET", nil) != link ||
+		getLinks(1)[0].Host != "external.example:4430" {
 		t.Fatal("old subscription scope or URL changed")
 	}
 
@@ -211,6 +272,7 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	request("PUT", "/api/v1/clash", auto, true, 200)
 	p = getYAML(lib.Templates[0].Header)
 	if len(p.Proxies) != 1 || p.Proxies[0]["name"] != "香港" || len(p.Groups) != 3 || len(p.Providers) != 0 ||
+		getLinks(1)[0].Host != "external.example:4430" ||
 		!slices.Equal(p.Groups[0]["proxies"].([]any), []any{"备用", "DIRECT", "香港", "REJECT"}) ||
 		!slices.Equal(p.Groups[1]["proxies"].([]any), []any{"测速"}) ||
 		!slices.Equal(p.Groups[2]["proxies"].([]any), []any{"香港"}) ||
@@ -241,6 +303,7 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	sub.Fallback = "REJECT"
 	request("PUT", "/api/v1/clash", auto, true, 200)
 	p = getYAML(lib.Templates[0].Header)
+	getLinks(0)
 	if len(p.Proxies) != 0 || len(p.Groups) != 0 || !slices.Equal(p.Rules, []string{"MATCH,REJECT"}) {
 		t.Fatal("group order must not add unused groups or nodes to a built-in-only subscription")
 	}
@@ -250,6 +313,10 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	resp, head := request("HEAD", link, nil, false, 200)
 	if len(head) != 0 || resp.Header.Get("Content-Length") == "0" {
 		t.Fatal("HEAD did not report file metadata")
+	}
+	resp, head = request("HEAD", txt, nil, false, 200)
+	if len(head) != 0 || resp.Header.Get("Content-Length") == "0" || resp.Header.Get("Content-Type") != "text/plain; charset=utf-8" {
+		t.Fatal("HEAD did not report v2rayN metadata")
 	}
 	verify(t, s, "", func(x tx) {
 		x.exec("delete from rules where id='S'")
@@ -266,19 +333,44 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	request("GET", "/api/v1/backup", nil, true, 409)
 	request("DELETE", linkAPI, nil, true, 204)
 	request("GET", link, nil, false, 404)
+	request("GET", txt, nil, false, 404)
 	request("GET", linkAPI, nil, true, 404)
 	newLink := readLink("POST", M{})
 	if newLink == link {
 		t.Fatal("new link reused revoked token")
 	}
 	request("GET", newLink, nil, false, 200)
+	newTxt := strings.TrimSuffix(newLink, ".yaml") + ".txt"
+	request("GET", newTxt, nil, false, 200)
+	request("GET", txt, nil, false, 404)
 	request("GET", link, nil, false, 404)
 	edit.Revision++
 	edit.Library.Subscriptions = nil
 	request("PUT", "/api/v1/clash", edit, true, 200)
 	request("GET", newLink, nil, false, 404)
+	request("GET", newTxt, nil, false, 404)
 	if upstreamCalls.Load() > 0 {
 		t.Fatal("rule provider URL was fetched by the server")
+	}
+}
+
+func TestShareLinkEscaping(t *testing.T) {
+	const name = "东京 + 台北 #1 / 100%"
+	ss := profile{Protocol: "Shadowsocks", Method: "2022-blake3-aes-128-gcm", Password: "++//AAECAwQFBgcICQoLDA=="}
+	link := ss.shareLink(name, "2001:db8::1", 12345)
+	u, err := url.Parse(link)
+	if err != nil || u.Host != "[2001:db8::1]:12345" || u.Fragment != name ||
+		!strings.HasPrefix(link, "ss://2022-blake3-aes-128-gcm:%2B%2B%2F%2F") || strings.ContainsAny(link, "+ \r\n") {
+		t.Fatal("SIP002 2022 URI lost credentials, IPv6 brackets or remark")
+	}
+	if password, ok := u.User.Password(); !ok || password != ss.Password {
+		t.Fatal("Shadowsocks 2022 key did not round-trip")
+	}
+	v := profile{Protocol: "Vless", UUID: "aa000000-0000-4000-8000-000000000000", Fingerprint: "firefox", SpiderX: "/a ?x=1+2&name=测试#3"}
+	uri, err := url.Parse(v.shareLink(name, "test.example", 443))
+	if err != nil || uri.Fragment != name || uri.Query().Get("spx") != v.SpiderX || uri.Query().Get("fp") != "firefox" ||
+		uri.Query().Has("sid") || uri.Query().Get("encryption") != "none" {
+		t.Fatal("Vless REALITY options did not round-trip")
 	}
 }
 

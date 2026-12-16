@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.15
+  version: 0.1.0-beta.16
 servers:
 - url: "/api/v1"
 security:
@@ -131,7 +131,7 @@ paths:
     get:
       summary: 读取已有订阅链接
       responses:
-        '200': {description: 返回 path}
+        '200': {description: 返回 path（Clash）与 v2raynPath（v2rayN）}
         '404': {description: 订阅不存在或链接已停用}
     post:
       summary: 生成新订阅链接并覆盖已有链接
@@ -141,7 +141,7 @@ paths:
         required: true
         schema: {type: string}
       responses:
-        '200': {description: 返回新 path}
+        '200': {description: 返回新 path 和 v2raynPath，两种旧链接同时失效}
     delete:
       summary: 停用订阅链接
       parameters:
@@ -172,6 +172,30 @@ paths:
     head:
       security: []
       summary: 客户端检查订阅响应头
+      responses:
+        '200': {description: 订阅可用}
+        '404': {description: 链接不存在或已停用}
+  "/clash/{token}.txt":
+    servers:
+    - url: "/"
+    parameters:
+    - name: token
+      in: path
+      required: true
+      schema: {type: string}
+    get:
+      security: []
+      summary: 客户端读取 v2rayN 订阅
+      responses:
+        '200':
+          description: 按行拼接分享链接并整体 Base64 编码，仅含该订阅可用的入口节点
+          content:
+            text/plain:
+              schema: {type: string, format: byte}
+        '404': {description: 链接不存在或已停用}
+    head:
+      security: []
+      summary: 客户端检查 v2rayN 订阅响应头
       responses:
         '200': {description: 订阅可用}
         '404': {description: 链接不存在或已停用}
@@ -489,6 +513,36 @@ paths:
           application/json:
             schema:
               "$ref": "#/components/schemas/Profile"
+  "/profiles/{id}/export":
+    post:
+      summary: 管理员按需导出一条落地协议直连链接
+      parameters:
+      - name: id
+        in: path
+        required: true
+        schema: {type: string}
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {type: object, additionalProperties: false}
+      responses:
+        '200':
+          description: 单条分享链接，含凭据，不缓存
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [link]
+                properties:
+                  link: {type: string, format: uri}
+        '401': {description: 未登录}
+        '403': {description: 来源或 CSRF 无效}
+        '422': {description: 落地协议不存在}
   "/profiles/{id}":
     put:
       summary: 编辑落地协议

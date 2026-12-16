@@ -1,13 +1,14 @@
 import { useState, type FormEvent } from "react"
-import { LinkIcon, PlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
+import { CopyIcon, LinkIcon, PlusIcon, PencilIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 import type { SavedProfile } from "@/lib/profile-targets"
-import { endpoint, write, useNetwork, type ExitNode } from "@/lib/network"
+import { api, endpoint, write, useNetwork, type ExitNode } from "@/lib/network"
+import { copyLink } from "@/lib/copy-link"
 import { blankProfile, methods, parseProfile, validateProfile, type Protocol } from "@/lib/exit-profiles"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
 import { Input } from "./ui/input"
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "./ui/sheet"
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet"
 
 const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm"
 const protocols: Protocol[] = ["Shadowsocks", "Vless"]
@@ -19,6 +20,7 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
   const [editId, setEditId] = useState("")
   const [rev, setRev] = useState(revision)
   const [deleting, setDeleting] = useState("")
+  const [exporting, setExporting] = useState(false)
   const [raw, setRaw] = useState("")
   const [error, setError] = useState("")
   const initialType = items[0]?.protocol ?? "Shadowsocks"
@@ -56,6 +58,20 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
     }
   }
 
+  async function exportLink(p: SavedProfile) {
+    setExporting(true)
+    try {
+      const pending = api<{ link: string }>("profiles/" + encodeURIComponent(p.id) + "/export", "POST", {})
+      const manual = await copyLink(pending.then(result => result.link))
+      if (manual) window.prompt("浏览器未允许自动复制，请手动复制该协议链接", manual)
+      else toast.success(p.protocol + " 协议链接已复制")
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "导出失败")
+    } finally {
+      setExporting(false)
+    }
+  }
+
   function edit(p: SavedProfile) {
     const common = { name: p.name, host: p.host, port: String(p.port) }
     setDraft(p.protocol === "Shadowsocks"
@@ -84,7 +100,6 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
       <SheetContent className="gap-0 data-[side=right]:w-full data-[side=right]:sm:max-w-md">
         <SheetHeader className="shrink-0 border-b pr-11">
           <SheetTitle className="break-all">{node.name} · 落地协议</SheetTitle>
-          <SheetDescription className="text-xs leading-5">密码和 UUID 加密保存，编辑时留空沿用。服务端口与入口监听端口独立。</SheetDescription>
         </SheetHeader>
         {screen === "list" ? (
           <section className="min-h-0 flex-1 overflow-y-auto p-4">
@@ -117,6 +132,8 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
                     catch (err) { toast.error(err instanceof Error ? err.message : "删除失败") }
                   }}>确定删除</Button>
                 </> : <>
+                  <Button size="icon-sm" variant="ghost" title="导出协议链接" aria-label={"导出协议链接 " + (i + 1)}
+                    disabled={busy || exporting} onClick={() => void exportLink(p)}><CopyIcon/></Button>
                   <Button size="icon-sm" variant="ghost" aria-label={"编辑协议 " + (i + 1)} onClick={() => {
                     edit(p)
                   }}><PencilIcon/></Button>
