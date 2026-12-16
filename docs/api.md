@@ -23,16 +23,25 @@
 |GET /clash，PUT /clash|查询或保存订阅管理配置（JSON，最大 1 MiB）|
 |GET、POST、DELETE /clash/links/{id}|读取、生成/重置或停用订阅链接|
 |POST /profiles/{id}/export|按需导出单个落地协议的直连分享链接|
+|GET、POST /proxy-nodes|查看或新增独立节点，不含明文密码或 UUID|
+|PUT、DELETE /proxy-nodes/{id}|按节点版本修改、删除，不影响入口转发|
 
 ## Clash / Mihomo 与 v2rayN 订阅
 
 - 管理员在「配置模板」填写 YAML 开头，再组合启用的转发、策略组和规则。支持 Shadowsocks 与 Vless REALITY Vision。策略组与规则保留配置顺序，最后自动加入 MATCH。保存后可直接复制订阅 URL，不显示文件正文。
 - `GET /api/v1/clash` 返回 revision、library、nodes 和 links。PUT 同接口提交 revision 与完整 library；版本冲突返回 409，重新读取后编辑。提交 origin 和 CSRF 与其他管理写入一致。
+- `node:<id>` 可用于策略成员、规则目标和订阅兜底目标，ID 取自 `GET /clash` 中的 `nodes`，其中独立节点带 `standalone: true`。直接选中的规则节点不需要先建策略组。「全部可用转发」只包含转发，不会自动纳入独立节点。旧订阅若仍锁定原节点范围，需先在编辑订阅中切换为自动关联，才可引用范围外的新节点。
 - `GET /api/v1/clash/links/{id}` 返回相对路径 `path`（原 Clash URL）和 `v2raynPath`。首次创建订阅自动创建链接。两种格式共用同一个令牌；POST 传空对象会生成新 URL 并让两种旧 URL 立即失效；DELETE 同时停用，返回 204。
-- 客户端直接 GET `/clash/{token}.yaml`，无需管理员登录。请求会使用已保存的模板原文、当前启用的转发和正在选择的落地协议生成 YAML。订阅节点地址为对外入口地址和端口，禁用的转发不输出。规则集由客户端按配置更新，主控不请求其 URL。
-- v2rayN 直接 GET `/clash/{token}.txt`，按 Clash 相同的范围、顺序、名称和对外入口输出节点，不含模板、规则和策略组。每行一条 `ss://` 或 `vless://`，用换行符分隔后整体做标准 Base64 编码（不是加密），无节点时正文为空。
+- 客户端直接 GET `/clash/{token}.yaml`，无需管理员登录。请求会使用已保存的模板原文、当前启用的转发和正在选择的落地协议生成 YAML。转发节点使用对外入口地址和端口，禁用的转发不输出；被订阅引用的独立节点使用其配置的服务地址和端口。规则集由客户端按配置更新，主控不请求其 URL。
+- v2rayN 直接 GET `/clash/{token}.txt`，按 Clash 相同的范围、顺序、名称和地址端口输出节点，不含模板、规则和策略组。每行一条 `ss://` 或 `vless://`，用换行符分隔后整体做标准 Base64 编码（不是加密），无节点时正文为空。
 - URL 本身就是读取权限，只分享给订阅使用者；失效链接返回 404。主控不记录 URL 或订阅正文。若反向代理开启访问日志，请不要记录 `/clash/` 下的请求路径或应答体。使用现有 HTTPS 域名，不需要从公网开放 Go 服务的端口。
 - 有订阅配置时请保留数据库和原签名密钥备份（不含在 JSON 业务备份里）。升级只涉及主控，Agent 和现有转发规则不变。
+
+## 独立节点
+
+`GET /api/v1/proxy-nodes` 返回 `{nodes: [...]}`。POST、PUT 提交完整节点记录：`name`、`host`、`port`、`protocol` 必填，不传 `exitId`。Shadowsocks 需要 `method`、`password`；Vless 固定 TCP REALITY Vision，需要 `uuid`、`publicKey`、`sni`，可传 `shortId`、`fingerprint`、`spiderX`。面板导入单节点链接后仍按这些字段保存。管理员接口不返回密码或 UUID；同协议编辑留空沿用，节点只进入明确选用的订阅，不进入线路、落地拓扑或 Agent。
+
+POST、PUT、DELETE 使用既有同源会话和 CSRF 校验。PUT 与 DELETE 必须传 `If-Match: "<revision>"`（本节点的 revision，不是全局配置版本），否则返回 428；版本不符返回 412。DELETE 无正文；被策略、规则或订阅兜底引用时返回 409。写入成功均返回更新后的 `{nodes: [...]}`。有独立节点时，请备份 SQLite 数据库及原签名密钥，不能使用业务 JSON 导出。
 
 ## 写入约定
 

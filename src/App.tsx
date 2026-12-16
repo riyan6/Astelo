@@ -25,6 +25,7 @@ const SettingsPage = lazy(() =>
   import("@/pages/SettingsPage").then((mod) => ({ default: mod.SettingsPage }))
 )
 
+const ProxyNodesPage = lazy(() => import("@/pages/ProxyNodesPage"))
 const SubscriptionsPage = lazy(() => import("@/pages/SubscriptionsPage"))
 
 export function App() {
@@ -45,6 +46,7 @@ export function App() {
               <Route path="/dashboard" element={<DashboardPage />} />
               <Route path="/lines" element={<LinesPage />} />
               <Route path="/exits" element={<ExitsPage />} />
+              <Route path="/nodes" element={<ProxyNodesPage />} />
               <Route path="/forwards" element={<ForwardsPage />} />
               <Route path="/subscriptions" element={<SubscriptionsPage key="subscriptions" section="subscriptions" />} />
               <Route path="/subscriptions/rules" element={<SubscriptionsPage key="rules" section="rules" />} />

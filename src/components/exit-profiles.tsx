@@ -4,14 +4,11 @@ import { toast } from "sonner"
 import type { SavedProfile } from "@/lib/profile-targets"
 import { api, endpoint, write, useNetwork, type ExitNode } from "@/lib/network"
 import { copyLink } from "@/lib/copy-link"
-import { blankProfile, methods, parseProfile, validateProfile, type Protocol } from "@/lib/exit-profiles"
+import { blankProfile, editableProfile, parseProfile, validateProfile } from "@/lib/exit-profiles"
+import { ProfileFields, ProfileLinkField } from "./proxy-profile-fields"
 import { Badge } from "./ui/badge"
 import { Button } from "./ui/button"
-import { Input } from "./ui/input"
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "./ui/sheet"
-
-const selectClass = "h-8 w-full min-w-0 rounded-lg border border-input bg-background px-2 text-sm"
-const protocols: Protocol[] = ["Shadowsocks", "Vless"]
 
 export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () => void }) {
   const { revision, busy } = useNetwork()
@@ -73,27 +70,14 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
   }
 
   function edit(p: SavedProfile) {
-    const common = { name: p.name, host: p.host, port: String(p.port) }
-    setDraft(p.protocol === "Shadowsocks"
-      ? { ...common, protocol: p.protocol, method: p.method ?? "", password: "" }
-      : { ...common, protocol: p.protocol, uuid: "", publicKey: p.publicKey ?? "", sni: p.sni ?? "",
-          shortId: p.shortId ?? "", fingerprint: p.fingerprint ?? "", spiderX: p.spiderX ?? "" })
+    setDraft(editableProfile(p))
     setEditId(p.id)
     setRev(revision)
     setScreen("edit")
     setDeleting("")
   }
 
-  function field(label: string, value: string, change: (value: string) => void, placeholder = "", secret = false) {
-    return (
-      <label className="grid min-w-0 gap-1.5 font-medium">
-        {label}
-        <Input value={value} className="font-normal" placeholder={secret && editId ? "留空沿用原值" : placeholder} spellCheck={false}
-          type={secret ? "password" : "text"} autoComplete={secret ? "new-password" : "off"}
-          onChange={e => change(e.target.value)} />
-      </label>
-    )
-  }
+
 
   return (
     <Sheet open onOpenChange={open => { if (!open) onClose() }}>
@@ -146,48 +130,8 @@ export function ExitProfiles({ node, onClose }: { node: ExitNode; onClose: () =>
           <form className="flex min-h-0 flex-1 flex-col text-sm" autoComplete="off" onSubmit={submit} onChange={() => setError("")}>
             <div key={screen} className="min-h-0 flex-1 space-y-4 overflow-y-auto p-4">
               <h3 className="font-semibold">{{ paste: "粘贴链接", manual: "手动录入", review: "核对导入信息", edit: "编辑协议" }[screen]}</h3>
-              {screen === "paste" ? <>
-                <label className="grid min-w-0 gap-2 font-medium">
-                  单个节点链接
-                  <Input type="password" autoComplete="new-password" value={raw} maxLength={8192} placeholder="ss:// 或 vless://" onChange={e => setRaw(e.target.value)} />
-                </label>
-                <p className="text-xs leading-5 text-muted-foreground">仅在本页解析，不访问订阅网址。Vless 仅支持 REALITY + Vision。</p>
-              </> : <>
-                <div className="grid grid-cols-2 gap-3">
-                  <label className="grid min-w-0 gap-1.5 font-medium">协议类型
-                    <select className={selectClass} value={draft.protocol} disabled={screen !== "manual"} onChange={e => {
-                      const base = blankProfile(node, e.target.value as Protocol)
-                      setDraft({ ...base, name: draft.name, host: draft.host, port: draft.port })
-                    }}>
-                      {protocols.map(p => <option key={p}>{p}</option>)}
-                    </select>
-                  </label>
-                  {field("名称（可选）", draft.name, name => setDraft({ ...draft, name }), "区分不同配置")}
-                </div>
-                <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
-                  {field("服务地址", draft.host, host => setDraft({ ...draft, host }))}
-                  {field("服务端口", draft.port, port => setDraft({ ...draft, port }))}
-                </div>
-                {draft.protocol === "Shadowsocks" ? <>
-                  <label className="grid gap-1.5 font-medium">加密方式
-                    <select className={selectClass} value={draft.method} onChange={e => setDraft({ ...draft, method: e.target.value })}>
-                      {methods.map(m => <option key={m}>{m}</option>)}
-                    </select>
-                  </label>
-                  {field("密码", draft.password, password => setDraft({ ...draft, password }),
-                    draft.method.startsWith("2022-") ? "Base64 密钥" : "输入密码", true)}
-                </> : <>
-                  <div className="flex flex-wrap gap-2"><Badge variant="secondary">REALITY</Badge><Badge variant="outline">xtls-rprx-vision</Badge></div>
-                  {field("UUID", draft.uuid, uuid => setDraft({ ...draft, uuid }), "输入 UUID", true)}
-                  {field("REALITY 公钥", draft.publicKey, publicKey => setDraft({ ...draft, publicKey }), "Base64URL 公钥")}
-                  {field("SNI", draft.sni, sni => setDraft({ ...draft, sni }), "edge.example")}
-                  <div className="grid grid-cols-2 gap-3">
-                    {field("Short ID（可选）", draft.shortId, shortId => setDraft({ ...draft, shortId }))}
-                    {field("指纹（可选）", draft.fingerprint, fingerprint => setDraft({ ...draft, fingerprint }), "chrome")}
-                  </div>
-                  {field("SpiderX（可选）", draft.spiderX, spiderX => setDraft({ ...draft, spiderX }))}
-                </>}
-              </>}
+              {screen === "paste" ? <ProfileLinkField raw={raw} setRaw={setRaw}/> :
+                <ProfileFields draft={draft} setDraft={setDraft} allowProtocolChange={screen === "manual"} editing={!!editId}/>}
             </div>
             <div className="shrink-0 space-y-2 border-t p-4">
               {error && <p role="alert" className="text-sm text-destructive">{error}</p>}

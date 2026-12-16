@@ -16,7 +16,7 @@ export type Row = Library[Section][number]
 export type Subscription = Library["subscriptions"][number]
 type SetRecord = Library["sets"][number]
 export type Choice = { id: string; name: string; detail?: string }
-export type Endpoint = Choice
+export type Endpoint = Choice & { standalone?: boolean }
 export type ClashView = { library: Library; revision: number; nodes: Endpoint[]; links: Record<string, boolean> }
 export const builtins = [{id:"DIRECT",name:"DIRECT"},{id:"REJECT",name:"REJECT"}]
 const reserved = new Set(["DIRECT","REJECT","REJECT-DROP","PASS","COMPATIBLE","GLOBAL","PROXY","MATCH"])
@@ -41,8 +41,18 @@ export function freshItem(kind: Section, id: string, db: Library): Row {
 export function named(list:Choice[], id:string) {
   return list.find(v=>v.id===id)?.name ?? "已失效"
 }
-export function targetName(db:Library, id:string) {
+export function targetName(db:Library, id:string, nodes:Endpoint[] = []) {
+  if (id.startsWith("node:")) {
+    const n=nodes.find(x=>x.id===id.slice(5))
+    return n ? (n.standalone?"节点 · ":"转发 · ")+n.name : "已失效节点"
+  }
   return named([...builtins, ...db.policies],id)
+}
+export function ruleTargetOptions(db:Library,nodes:Endpoint[]): Choice[] {
+  return [...builtins,
+    ...db.policies.map(g=>({id:g.id,name:"策略组 · "+g.name})),
+    ...nodes.map(n=>({id:"node:"+n.id,name:targetName(db,"node:"+n.id,nodes)+(n.detail?" · "+n.detail:"")})),
+  ]
 }
 export function ruleName(db:Library, r:Library["rules"][number]) {
   return r.match+","+(r.match==="RULE-SET" ? named(db.sets,r.value) : r.value)
@@ -68,11 +78,12 @@ export function includedPolicies(db:Library,s:Subscription) {
   return [...ordered,...db.policies.filter(g=>needed.has(g.id))]
 }
 
-export function includedNodeCount(groups:Library["policies"],s:Subscription,nodes:Endpoint[]) {
+export function includedNodeCount(groups:Library["policies"],s:Subscription,nodes:Endpoint[],rules:Library["rules"]) {
   if (s.nodes.length) return nodes.filter(n=>s.nodes.includes(n.id)).length
-  if (groups.some(g=>g.all)) return nodes.length
-  const selected = new Set(groups.flatMap(g=>g.members))
-  return nodes.filter(n=>selected.has("node:"+n.id)).length
+  const allForwards=groups.some(g=>g.all)
+  const selected = new Set([...groups.flatMap(g=>g.members),
+    ...rules.filter(r=>r.enabled && s.rules.includes(r.id)).map(r=>r.target),s.fallback])
+  return nodes.filter(n=>selected.has("node:"+n.id) || allForwards && !n.standalone).length
 }
 
 // 不能把自己或能间接回到自己的组列为候选。
@@ -91,7 +102,7 @@ export function policyChoices(db:Library,id:string,nodes:Endpoint[]):Choice[] {
   return [
     ...builtins.map(b=>({...b,detail:"内置"})),
     ...db.policies.filter(g=>!blocked.has(g.id)).map(g=>({id:"group:"+g.id,name:g.name,detail:"策略组"})),
-    ...nodes.map(n=>({...n,id:"node:"+n.id})),
+    ...nodes.map(n=>({...n,id:"node:"+n.id,detail:(n.standalone?"独立节点":"转发")+(n.detail?" · "+n.detail:"")})),
   ]
 }
 
@@ -120,7 +131,7 @@ export function validateRow(db:Library,row:Row,nodes:Endpoint[]): string {
   }
   switch (row.kind) {
     case "rules": {
-      if (![...builtins,...db.policies].some(x=>x.id===row.target)) return "请选择目标策略"
+      if (!ruleTargetOptions(db,nodes).some(x=>x.id===row.target)) return "请选择目标策略"
       if (row.match==="RULE-SET") return db.sets.some(x=>x.id===row.value) ? "" : "请先添加或选择规则集"
       return matchError(row.match,row.value)
     }
@@ -161,7 +172,7 @@ export function validateRow(db:Library,row:Row,nodes:Endpoint[]): string {
     case "subscriptions": {
       if (!db.templates.some(t=>t.id===row.template)) return "请选择配置模板"
       if (row.rules.some(id=>!db.rules.some(r=>r.id===id))) return "规则已删除，请重新选择"
-      if (![...builtins,...db.policies].some(x=>x.id===row.fallback)) return "请选择兜底策略"
+      if (!ruleTargetOptions(db,nodes).some(x=>x.id===row.fallback)) return "请选择兜底策略"
       for (const r of includedRules(db,row)) {
         const issue=validateRow(db,r,nodes)
         if (issue) return issue

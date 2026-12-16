@@ -101,6 +101,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				t.exec("delete from sessions where token_hash=?", protocol.Hash([]byte(c.Value)))
 				cookie = session("", -1)
 				status = 204
+			case "GET proxy-nodes":
+				body = t.directNodeView()
+			case "POST proxy-nodes":
+				body = t.changeDirectNode(r.Method, "", "", b)
 			case "GET network":
 				body = t.network()
 			case "GET clash":
@@ -110,6 +114,9 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 			case "GET logs":
 				body = t.logs(r)
 			case "GET backup":
+				if t.scan("select 1 from direct_nodes limit 1", nil, new(int)) {
+					fail(409, "DATABASE_BACKUP_REQUIRED", "含独立节点，请备份数据库与原签名密钥")
+				}
 				if t.scan("select 1 from exit_profiles limit 1", nil, new(int)) {
 					fail(409, "DATABASE_BACKUP_REQUIRED", "含落地协议，请改用数据库备份并保留原签名密钥；JSON 不包含协议凭据")
 				}
@@ -124,6 +131,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				body = t.restore(b, true)
 			default:
 				switch {
+				case (r.Method == "PUT" || r.Method == "DELETE") && strings.HasPrefix(path, "proxy-nodes/"):
+					body = t.changeDirectNode(r.Method, strings.TrimPrefix(path, "proxy-nodes/"), r.Header.Get("If-Match"), b)
 				case strings.HasPrefix(path, "clash/links/"):
 					status, body = t.clashLink(strings.TrimPrefix(path, "clash/links/"), r.Method)
 				case r.Method == "POST" && strings.HasPrefix(path, "profiles/") && strings.HasSuffix(path, "/export"):

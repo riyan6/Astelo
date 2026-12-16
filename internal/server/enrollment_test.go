@@ -18,7 +18,7 @@ import (
 func releaseFixture(t *testing.T) {
 	tag, sha := protocol.BuildVersion, protocol.AgentSetupSHA256
 	t.Cleanup(func() { protocol.BuildVersion, protocol.AgentSetupSHA256 = tag, sha })
-	protocol.BuildVersion = "v0.1.0-beta.16"
+	protocol.BuildVersion = "v0.1.0-beta.17"
 	protocol.AgentSetupSHA256 = strings.Repeat("a", 64)
 }
 
@@ -264,7 +264,7 @@ cp "$PAYLOAD" "$out"
 				t.Fatalf("unexpected verification/entrypoint result: %v %s", err, out)
 			}
 			request, err := os.ReadFile(filepath.Join(dir, "log"))
-			if err != nil || string(request) != "https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.16/agent-setup.sh" {
+			if err != nil || string(request) != "https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.17/agent-setup.sh" {
 				t.Fatalf("unexpected bootstrap download or leaked ticket: %v %q", err, request)
 			}
 		})

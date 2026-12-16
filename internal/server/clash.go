@@ -18,12 +18,13 @@ import (
 )
 
 type clashChoice struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Detail string `json:"detail"`
-	host   string
-	port   int
-	active string
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Detail     string `json:"detail"`
+	Standalone bool   `json:"standalone,omitempty"`
+	host       string
+	port       int
+	active     string
 }
 
 // 只读取启用的、已配置协议的转发。始终使用入站对外映射，不将落地地址或监听端口交给客户端。
@@ -86,7 +87,7 @@ func (t tx) clashView() M {
 		check(row.Scan(&id))
 		links[id] = true
 	})
-	return M{"revision": state.Revision, "library": state.Library, "nodes": t.clashChoices(), "links": links}
+	return M{"revision": state.Revision, "library": state.Library, "nodes": t.subscriptionChoices(), "links": links}
 }
 
 func (t tx) saveClash(raw []byte) M {
@@ -103,7 +104,7 @@ func (t tx) saveClash(raw []byte) M {
 		was[s.ID] = s
 	}
 	available := map[string]clashChoice{}
-	for _, route := range t.clashChoices() {
+	for _, route := range t.subscriptionChoices() {
 		available[route.ID] = route
 	}
 	oldPolicies := make(map[string]clashPolicy)
@@ -114,17 +115,43 @@ func (t tx) saveClash(raw []byte) M {
 		for _, member := range p.Members {
 			if id, node := strings.CutPrefix(member, "node:"); node {
 				// 允许保留已失效的旧引用，但不能新加一个不存在的转发。
-				require(available[id].ID != "" || slices.Contains(oldPolicies[p.ID].Members, member), "成员转发已停用或缺少落地协议，请重新选择")
+				require(available[id].ID != "" || slices.Contains(oldPolicies[p.ID].Members, member), "策略组节点已失效或停用，请重新选择")
 			}
 		}
 	}
+	oldRules := map[string]string{}
+	for _, r := range prior.Library.Rules {
+		oldRules[r.ID] = r.Target
+	}
+	validTarget := func(target, previous string) {
+		if id, ok := nodeTarget(target); ok {
+			require(available[id].ID != "" || target == previous, "目标节点已失效或停用，请重新选择")
+		}
+	}
+	for _, r := range next.Library.Rules {
+		validTarget(r.Target, oldRules[r.ID])
+	}
 	for _, s := range next.Library.Subscriptions {
 		old, exists := was[s.ID]
+		validTarget(s.Fallback, old.Fallback)
+		if len(s.Nodes) > 0 {
+			withinLegacy := func(target string) {
+				if id, ok := nodeTarget(target); ok && !slices.Contains(s.Nodes, id) {
+					fail(422, "OUTSIDE_LEGACY_SCOPE", "订阅「"+s.Name+"」保留旧节点范围，请先改用自动关联，再使用范围外的目标节点")
+				}
+			}
+			withinLegacy(s.Fallback)
+			for _, r := range next.Library.Rules {
+				if r.Enabled && slices.Contains(s.Rules, r.ID) {
+					withinLegacy(r.Target)
+				}
+			}
+		}
 		delete(was, s.ID)
 		// 停用或删除转发不阻止修改无关模板。新选择必须仍可用。
 		if !exists || !slices.Equal(old.Nodes, s.Nodes) {
 			for _, id := range s.Nodes {
-				require(available[id].ID != "", "所选转发已停用或缺少落地协议，请重新选择")
+				require(available[id].ID != "" && !available[id].Standalone, "旧订阅范围只能保留可用转发；独立节点请通过规则或策略组关联")
 			}
 		}
 		if !exists {
@@ -248,15 +275,15 @@ type generatedClash struct {
 }
 
 // 两种订阅共享节点范围、对外端点、顺序和重名处理，不能绕过旧订阅的节点限制。
-func (t tx) subscriptionNodes(sub clashSubscription, groups []clashPolicy) []clashChoice {
-	available := t.clashChoices()
+func (t tx) subscriptionNodes(c clashSettings, sub clashSubscription, groups []clashPolicy) []clashChoice {
+	available := t.subscriptionChoices()
 	byID := map[string]clashChoice{}
 	used := map[string]bool{}
 	for _, p := range groups {
 		used[p.Name] = true
 	}
 	// 当组或转发重名时按稳定的转发顺序分配序号，不把端口混进显示名。
-	routes := sub.selectedRoutes(groups, available)
+	routes := c.selectedRoutes(sub, groups, available)
 	selected := make(map[string]bool, len(routes))
 	for _, id := range routes {
 		selected[id] = true
@@ -294,8 +321,8 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 	}
 	nodeNames := map[string]string{}
 	allNames := []string{}
-	for _, n := range t.subscriptionNodes(sub, groups) {
-		_, p := t.readProfile(n.active)
+	for _, n := range t.subscriptionNodes(c, sub, groups) {
+		p := t.subscriptionProfile(n)
 		node := M{"name": n.Name, "server": n.host, "port": n.port, "udp": false}
 		switch p.Protocol {
 		case "Shadowsocks":
@@ -310,9 +337,18 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 		}
 		cfg.Proxies = append(cfg.Proxies, node)
 		nodeNames[n.ID] = n.Name
-		allNames = append(allNames, n.Name)
+		if !n.Standalone {
+			allNames = append(allNames, n.Name)
+		}
 	}
 	target := func(id string) string {
+		if node, ok := nodeTarget(id); ok {
+			if name := nodeNames[node]; name != "" {
+				return name
+			}
+			// 转发停用不应把此规则放行或转到默认组。
+			return "REJECT"
+		}
 		if p, ok := policies[id]; ok {
 			return p.Name
 		}

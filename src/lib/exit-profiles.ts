@@ -1,3 +1,4 @@
+import type { SavedProfile } from "./profile-targets"
 export const methods = [
   "aes-256-gcm", "aes-128-gcm", "aes-192-gcm", "chacha20-ietf-poly1305",
   "xchacha20-ietf-poly1305", "2022-blake3-aes-128-gcm",
@@ -15,7 +16,7 @@ export type Profile = {
 )
 
 
-export function blankProfile(node: ExitNode, protocol: Protocol): Profile {
+export function blankProfile(node: Pick<ExitNode, "host"|"port">, protocol: Protocol): Profile {
   const address = { name: "", host: node.host, port: String(node.port) }
   return protocol === "Shadowsocks"
     ? { ...address, protocol, method: methods[0], password: "" }
@@ -101,4 +102,14 @@ export function parseProfile(raw: string): Profile | string {
   } catch (error) {
     return error instanceof ProfileError ? error.message : "请检查链接中的 Base64 或百分号编码"
   }
+}
+
+export type ProfileMetadata = Omit<SavedProfile, "id"|"matchKey"|"endpointRev"|"localLineId"|"localReady">
+
+export function editableProfile(p: ProfileMetadata): Profile {
+  const common = { name: p.name, host: p.host, port: String(p.port) }
+  return p.protocol === "Shadowsocks"
+    ? { ...common, protocol: p.protocol, method: p.method ?? "", password: "" }
+    : { ...common, protocol: p.protocol, uuid: "", publicKey: p.publicKey ?? "", sni: p.sni ?? "",
+        shortId: p.shortId ?? "", fingerprint: p.fingerprint ?? "", spiderX: p.spiderX ?? "" }
 }

@@ -18,6 +18,7 @@ func (s *Server) SetSigningKey(pub ed25519.PublicKey, key ed25519.PrivateKey) er
 	if err := s.transact(func(t tx) {
 		t.signingKey = key
 		t.profiles()
+		t.directNodes()
 		t.clashState()
 	}); err != nil {
 		return err

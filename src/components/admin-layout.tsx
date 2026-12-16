@@ -11,6 +11,7 @@ const ROUTE_TITLES: Record<string, string> = {
   "/dashboard": "控制台概览",
   "/lines": "线路管理",
   "/exits": "落地管理",
+  "/nodes": "节点管理",
   "/forwards": "转发管理",
   "/subscriptions": "订阅管理",
   "/subscriptions/rules": "规则管理",

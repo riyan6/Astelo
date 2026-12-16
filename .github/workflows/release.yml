@@ -122,6 +122,11 @@ jobs:
           git archive 9fbf2c7d5fad8e4209277b80bda6a251760a1f8d | tar xf - -C "$dir"
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.15" -o astelo-server ./cmd/server)
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.15" -o astelo-agent ./cmd/agent)
+          dir="$RUNNER_TEMP/beta16"
+          mkdir "$dir"
+          git archive 68c93fa3b162f7ceeab42a4a8bf0d7b01c024fb7 | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.16" -o astelo-server ./cmd/server)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.16" -o astelo-agent ./cmd/agent)
       - name: Exercise the copied Agent commands on Alpine OpenRC
         run: bash scripts/test-openrc.sh
       - name: Test installation and management upgrade on systemd

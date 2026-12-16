@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.16
+  version: 0.1.0-beta.17
 servers:
 - url: "/api/v1"
 security:
@@ -87,9 +87,49 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Network"
+  "/proxy-nodes":
+    get:
+      summary: 查看独立节点（不返回密码或 UUID）
+      responses:
+        '200':
+          description: 已读取
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/DirectNodes"}
+    post:
+      summary: 新增独立节点
+      parameters:
+      - {"$ref": "#/components/parameters/DirectNodesCSRF"}
+      requestBody: {"$ref": "#/components/requestBodies/DirectNodeRecord"}
+      responses:
+        '200': {"$ref": "#/components/responses/DirectNodes"}
+  "/proxy-nodes/{id}":
+    parameters:
+    - name: id
+      in: path
+      required: true
+      schema: {type: string}
+    - {"$ref": "#/components/parameters/DirectNodesCSRF"}
+    - name: If-Match
+      in: header
+      required: true
+      schema: {type: string}
+      description: 带双引号的节点 revision。缺少返回 428，过期返回 412。
+    put:
+      summary: 修改独立节点
+      requestBody: {"$ref": "#/components/requestBodies/DirectNodeRecord"}
+      responses:
+        '200': {"$ref": "#/components/responses/DirectNodes"}
+        '412': {description: 节点版本已更新}
+    delete:
+      summary: 删除未被引用的独立节点
+      responses:
+        '200': {"$ref": "#/components/responses/DirectNodes"}
+        '409': {description: 节点仍被订阅配置引用}
+        '412': {description: 节点版本已更新}
   "/clash":
     get:
-      summary: 读取 Clash 订阅配置及可选转发
+      summary: 读取 Clash 订阅配置、可选转发与独立节点
       responses:
         '200':
           description: revision、library、nodes、links
@@ -98,8 +138,9 @@ paths:
       description: |
         library.rules 的数组顺序决定匹配顺序，MATCH 始终最后。
         library.policies 按默认展示顺序保存。每组 all=true 时使用全部可用转发；
-        否则 members 是有序字符串数组，支持 node:<转发引用ID>、group:<组ID>、DIRECT、REJECT。
-        组引用必须存在且不能成环，转发引用 ID 来自 GET /clash 的 nodes[].id。
+        否则 members 是有序字符串数组，支持 node:<节点引用ID>、group:<组ID>、DIRECT、REJECT。
+        组引用必须存在且不能成环，节点引用 ID 来自 GET /clash 的 nodes[].id。
+        规则与兜底目标也支持 node:<节点引用ID>，无需先加入策略组。
         library.subscriptions 中 rules 和 fallback 自动带入使用的策略组和节点。
         可选 policyOrder 是本订阅的组 ID 顺序，不会引入未使用的组。
         新订阅 nodes 和 policies 为空数组。旧订阅非空 nodes 保留原范围，policies 保留额外组。
@@ -1282,6 +1323,24 @@ paths:
         schema:
           type: string
 components:
+  parameters:
+    DirectNodesCSRF:
+      name: X-CSRF-Token
+      in: header
+      required: true
+      schema: {type: string}
+  requestBodies:
+    DirectNodeRecord:
+      required: true
+      content:
+        application/json:
+          schema: {"$ref": "#/components/schemas/DirectNode"}
+  responses:
+    DirectNodes:
+      description: 更新后的节点列表，不含密码和 UUID
+      content:
+        application/json:
+          schema: {"$ref": "#/components/schemas/DirectNodes"}
   securitySchemes:
     session:
       type: apiKey
@@ -1340,6 +1399,32 @@ components:
       - name
       - host
       - region
+    DirectNodes:
+      type: object
+      required: [nodes]
+      properties:
+        nodes:
+          type: array
+          items: {"$ref": "#/components/schemas/DirectNode"}
+    DirectNode:
+      type: object
+      description: 不属于线路或落地。Shadowsocks 需要 method、password；Vless 固定 TCP REALITY Vision，需要 uuid、sni、publicKey。编辑同协议时留空沿用原凭据。
+      required: [name, host, port, protocol]
+      properties:
+        id: {type: string, readOnly: true}
+        revision: {type: integer, readOnly: true}
+        name: {type: string, maxLength: 100}
+        host: {type: string}
+        port: {type: integer, minimum: 1, maximum: 65535}
+        protocol: {type: string, enum: [Shadowsocks, Vless]}
+        method: {type: string}
+        password: {type: string, writeOnly: true}
+        uuid: {type: string, format: uuid, writeOnly: true}
+        sni: {type: string}
+        publicKey: {type: string}
+        shortId: {type: string, pattern: '^([0-9a-fA-F]{2}){0,8}$'}
+        fingerprint: {type: string}
+        spiderX: {type: string}
     Profile:
       type: object
       description: 每个 TCP 落地可有多个协议。Shadowsocks 需要 method、password；Vless 固定 REALITY Vision，需要 uuid、publicKey、sni。PUT 同协议的密码或 UUID 为空则沿用。凭据只写，不返回。

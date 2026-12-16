@@ -108,7 +108,11 @@ func Open(file string) (*Server, error) {
 		case 7:
 			t.exec(migrations.ForwardNamesLatency)
 			fallthrough
+		case 8:
+			t.exec(migrations.DirectNodes)
+			fallthrough
 		case migrations.Version:
+			t.exec("select id,revision,payload from direct_nodes limit 0")
 			t.exec("select name from rules limit 0")
 			t.exec("select profile_id,endpoint_rev from profile_latest limit 0")
 			t.exec("select profile_id,minute from profile_samples limit 0")

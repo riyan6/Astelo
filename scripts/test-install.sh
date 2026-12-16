@@ -74,7 +74,7 @@ def network():
     assert response.status == 200
     return json.load(response)
 def write(path, data, method="POST"):
-    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case in ("12","13","14","15"))):
+    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case in ("12","13","14","15","16"))):
         x = next(x for x in network()["exits"] if x["id"] == data["exitId"])
         if not x.get("profiles"):
             write("profiles", dict(exitId=x["id"],host=x["host"],port=x["port"],protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))
@@ -96,20 +96,20 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7","8","9","12","13","14","15"):
+    if case not in ("4","5","6","7","8","9","12","13","14","15","16"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
                         "enabled":True,"compatGroup":"test"})
         write("lines", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example"})
-    if case in ("13","14","15"):
+    if case in ("13","14","15","16"):
         conn.request("GET", "/api/v1/clash", headers=headers)
         view = json.load(conn.getresponse())
         node = view["nodes"][0]["id"]
         library = dict(templates=[dict(id="t",kind="templates",name="T",header="mode: rule")],
                        policies=[dict(id="p",kind="policies",name="P",type="select",all=True,nodes=[])],
                        subscriptions=[dict(id="s",kind="subscriptions",name="S",template="t",nodes=[node],fallback="p")])
-        if case in ("14","15"):
+        if case in ("14","15","16"):
             # beta.14 saves subscriptions by policy closure with explicit policy members.
             library["subscriptions"][0].pop("nodes")
             library["policies"][0].update(all=False, members=["node:"+node, "REJECT"])
@@ -118,8 +118,29 @@ if phase == "before":
         assert res.status == 200, res.status
         res.read()
         conn.request("GET", "/api/v1/clash/links/s", headers=headers)
-        path = json.load(conn.getresponse())["path"]
-        pathlib.Path("/root/ci-clash-url").write_text(path)
+        links = json.load(conn.getresponse())
+        pathlib.Path("/root/ci-clash-url").write_text(links["path"])
+        if case == "16":
+            import sqlite3
+            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (8,)
+            for key in ("path", "v2raynPath"):
+                conn.request("GET", links[key])
+                res = conn.getresponse()
+                assert res.status == 200
+                payload = res.read()
+                assert payload
+                pathlib.Path("/root/ci-clash-" + key).write_bytes(payload)
+elif phase == "rollback":
+    import sqlite3
+    assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (8,)
+    conn.request("GET", "/api/v1/clash/links/s", headers=headers)
+    links = json.load(conn.getresponse())
+    assert links["path"] == pathlib.Path("/root/ci-clash-url").read_text()
+    assert links["v2raynPath"] == links["path"].removesuffix(".yaml") + ".txt"
+    for key in ("path", "v2raynPath"):
+        conn.request("GET", links[key])
+        res = conn.getresponse()
+        assert res.status == 200 and res.read() == pathlib.Path("/root/ci-clash-" + key).read_bytes()
 elif phase == "legacy":
     # Construct a fresh v3 fixture; never point an older server at the migrated v4 DB.
     add_target(new)
@@ -172,10 +193,10 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7","8","9","12","13","14","15"):
+    if case in ("4","5","6","7","8","9","12","13","14","15","16"):
         existing = next(r for r in state["rules"] if r["id"] == "Existing")
         assert existing["port"] == 10003 and existing["enabled"]
-        if case in ("12","13","14","15"):
+        if case in ("12","13","14","15","16"):
             assert existing["name"] == "转发 10003" and existing["profileId"] in existing["profileIds"]
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -187,7 +208,7 @@ else:
         write("rules", {"id":"R"+target, "lineId":line,"exitId":target, "port":port,
                         "enabled":True,"compatGroup":"test"})
     assert {r["exitId"] for r in network()["rules"] if r["lineId"] == line and r["enabled"]} == {old,new}
-    if case in ("13","14","15"):
+    if case in ("13","14","15","16"):
         # A legacy "all" group or explicit members must not publish the extra forwards created after upgrade.
         path = pathlib.Path("/root/ci-clash-url").read_text()
         conn.request("GET", "/api/v1/clash/links/s", headers=headers)
@@ -196,10 +217,20 @@ else:
         conn.request("GET", path)
         res = conn.getresponse()
         assert res.status == 200, res.status
-        config = res.read().decode()
+        payload = res.read()
+        config = payload.decode()
         assert config.count("server: ") == 1 and f"server: u{case}.example" in config and "port: 10003" in config
-        if case in ("14","15"):
+        if case in ("14","15","16"):
             assert "REJECT" in config
+        if case == "16":
+            import sqlite3
+            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (9,)
+            assert payload == pathlib.Path("/root/ci-clash-path").read_bytes()
+            assert links["v2raynPath"] == path.removesuffix(".yaml") + ".txt"
+            conn.request("GET", links["v2raynPath"])
+            res = conn.getresponse()
+            assert res.status == 200 and res.read() == pathlib.Path("/root/ci-clash-v2raynPath").read_bytes()
+            print("Verified exact beta.16 schema v8 to v9 with both subscription URLs and bytes unchanged")
         if case == "15":
             from base64 import b64decode
             from urllib.parse import urlsplit
@@ -246,14 +277,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 4; do
+for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 16 4; do
   v=${fixture%signer}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 || $v == 13 || $v == 14 || $v == 15 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 || $v == 13 || $v == 14 || $v == 15 || $v == 16 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -275,6 +306,21 @@ for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 4; do
   systemctl start astelo-server
   curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
   exercise before "$fixture"
+  if [[ $fixture == 16 ]]; then
+    # Refuse the candidate after it migrates v8 to v9, and verify the exact beta.16 server and feeds recover.
+    runuser() {
+      command runuser "$@" || return 1
+      if [[ ${!#} == migrate ]]; then touch /root/ci-v9-migrated; return 1; fi
+    }
+    export -f runuser
+    if bash upgrade-server.sh; then exit 1; fi
+    unset -f runuser
+    test -f /root/ci-v9-migrated
+    test "$(/opt/astelo/astelo-server --version)" = v0.1.0-beta.16
+    curl -fsS http://127.0.0.1:8080/readyz
+    exercise rollback "$fixture"
+    systemctl reset-failed astelo-server
+  fi
   if [[ $fixture == 4 ]]; then
     # Fail once after the offline migration, then verify the old server is ready on v1.
     runuser() {
@@ -400,7 +446,7 @@ echo 'Verified second fixed listener in same process with unchanged local policy
 exercise maintenance 4
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 # Repair actual predecessor binaries without re-enrollment.
-for v in 12 13 14 15; do
+for v in 12 13 14 15 16; do
   systemctl stop astelo-agent
   systemctl reset-failed astelo-agent
   install -m 0755 "$2/beta$v/astelo-agent" /opt/astelo/astelo-agent

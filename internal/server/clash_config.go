@@ -237,7 +237,12 @@ func (c clashSettings) validate() {
 	clashNames(c.Policies, func(p clashPolicy) string { return p.Name })
 	clashNames(c.Sets, func(s clashSet) string { return s.Name })
 	clashNames(c.Subscriptions, func(s clashSubscription) string { return s.Name })
-	hasTarget := func(id string) bool { return id == "DIRECT" || id == "REJECT" || policies[id].ID != "" }
+	hasTarget := func(id string) bool {
+		if node, ok := nodeTarget(id); ok {
+			return clashID.MatchString(node)
+		}
+		return id == "DIRECT" || id == "REJECT" || policies[id].ID != ""
+	}
 	for _, t := range c.Templates {
 		require(t.Kind == "templates", "模板类型无效")
 		if _, _, e := clashHeader(t.Header); e != nil {

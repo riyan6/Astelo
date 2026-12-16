@@ -85,7 +85,7 @@ func (c clashSettings) selectedPolicies(s clashSubscription) []clashPolicy {
 	return out
 }
 
-func (s clashSubscription) selectedRoutes(groups []clashPolicy, available []clashChoice) []string {
+func (c clashSettings) selectedRoutes(s clashSubscription, groups []clashPolicy, available []clashChoice) []string {
 	// beta.13 的“全部”是订阅原有的转发集合，不能变成所有可用转发。
 	if len(s.Nodes) != 0 {
 		return s.Nodes
@@ -101,7 +101,9 @@ func (s clashSubscription) selectedRoutes(groups []clashPolicy, available []clas
 	for _, g := range groups {
 		if g.All {
 			for _, n := range available {
-				add(n.ID)
+				if !n.Standalone {
+					add(n.ID)
+				}
 			}
 		}
 		for _, m := range g.Members {
@@ -109,6 +111,14 @@ func (s clashSubscription) selectedRoutes(groups []clashPolicy, available []clas
 				add(id)
 			}
 		}
+	}
+	for _, r := range c.Rules {
+		if id, ok := nodeTarget(r.Target); ok && r.Enabled && slices.Contains(s.Rules, r.ID) {
+			add(id)
+		}
+	}
+	if id, ok := nodeTarget(s.Fallback); ok {
+		add(id)
 	}
 	return ids
 }

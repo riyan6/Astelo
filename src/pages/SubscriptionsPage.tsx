@@ -17,15 +17,15 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { copyLink } from "@/lib/copy-link"
 import { api, newId } from "@/lib/network"
 import {
-  builtins, entries, freshItem, includedPolicies, includedRules, matchTypes, named,
-  includedNodeCount, policyChoices, referencedBy, ruleName, targetName, validateRow,
+  entries, freshItem, includedPolicies, includedRules, matchTypes, named,
+  includedNodeCount, policyChoices, referencedBy, ruleName, ruleTargetOptions, targetName, validateRow,
   type Choice, type ClashView, type Endpoint, type Library, type Row, type Section, type Subscription,
 } from "@/lib/subscriptions"
 
 const pages = {
   subscriptions:{title:"订阅管理",item:"订阅",columns:["订阅名称","配置模板","节点","策略组","规则","兜底策略"],note:"在「更多」中复制订阅链接。Clash 包含完整配置，v2rayN 只包含节点。"},
-  rules:{title:"分流规则",item:"规则",columns:["顺序","匹配类型","匹配内容","目标策略","状态"],note:"拖动左侧手柄调整匹配顺序，首条命中即停止。MATCH 始终在最后。"},
-  policies:{title:"策略组",item:"策略",columns:["顺序","策略名称","类型","成员范围","检测地址","检测周期"],note:"拖动左侧手柄调整默认导出顺序。成员可以是转发、内置策略或其他策略组。"},
+  rules:{title:"分流规则",item:"规则",columns:["顺序","匹配类型","匹配内容","目标策略","状态"],note:"拖动左侧手柄调整匹配顺序，首条命中即停止，可直接选转发或独立节点。MATCH 始终在最后。"},
+  policies:{title:"策略组",item:"策略",columns:["顺序","策略名称","类型","成员范围","检测地址","检测周期"],note:"拖动左侧手柄调整默认导出顺序。成员可以是转发、独立节点、内置策略或其他策略组。"},
   sets:{title:"规则集",item:"规则集",columns:["规则集名称","来源","行为","格式","条目 / 地址","更新周期"],note:"在规则管理中选择 RULE-SET 引用。仅导出订阅实际用到的规则集。"},
   templates:{title:"配置模板",item:"模板",columns:["模板名称","关联订阅"],note:"直接填写 Clash YAML 开头，例如端口、DNS 和 TUN。导出时会拼接节点、策略组、规则集和规则。"},
 }
@@ -42,7 +42,7 @@ function Field({label,children}:{label:string;children:ReactNode}) {
 function Select<T extends string>({label,value,items,onChange}:{
   label:string; value:T; items:readonly (readonly [string,string])[]; onChange:(v:T)=>void
 }) {
-  return <Field label={label}><select required className={selectClass} value={value}
+  return <Field label={label}><select required aria-label={label} className={selectClass} value={value}
     onChange={e=>onChange(e.target.value as T)}>
     {!items.some(([id])=>id===value) && <option value="">请选择</option>}
     {items.map(([id,name])=><option key={id} value={id}>{name}</option>)}
@@ -74,13 +74,13 @@ function Checks({title,items,selected,onChange}:{
 
 function SubscriptionFields({row,db,nodes,set}:{row:Subscription;db:Library;nodes:Endpoint[];set:(v:Row)=>void}) {
   const groups=includedPolicies(db,row)
-  const count=includedNodeCount(groups,row,nodes)
+  const count=includedNodeCount(groups,row,nodes,db.rules)
   return <>
     <Select label="配置模板" value={row.template} items={names(db.templates)} onChange={template=>set({...row,template})}/>
     {!db.templates.length && <Link className="underline" to="/subscriptions/templates">先创建配置模板</Link>}
-    <Checks title="分流规则" items={db.rules.map(r=>({id:r.id,name:ruleName(db,r),detail:r.enabled?targetName(db,r.target):"已停用"}))}
+    <Checks title="分流规则" items={db.rules.map(r=>({id:r.id,name:ruleName(db,r),detail:r.enabled?targetName(db,r.target,nodes):"已停用"}))}
       selected={row.rules} onChange={rules=>set({...row,rules})}/>
-    <Select label="兜底策略 · MATCH" value={row.fallback} items={names([...builtins,...db.policies])} onChange={fallback=>set({...row,fallback})}/>
+    <Select label="兜底策略 · MATCH" value={row.fallback} items={names(ruleTargetOptions(db,nodes))} onChange={fallback=>set({...row,fallback})}/>
     <div className="space-y-2">
       <div className="flex items-center justify-between gap-2 text-sm font-medium">
         <span>策略组 <span className="text-xs font-normal text-muted-foreground">{groups.length} 组 · {count} 个节点</span></span>
@@ -92,7 +92,7 @@ function SubscriptionFields({row,db,nodes,set}:{row:Subscription;db:Library;node
         <p>保留旧订阅的节点范围。改用自动关联后，将按当前规则和兜底策略重新计算节点。</p>
         <button type="button" className="cursor-pointer font-medium text-teal-700 hover:underline dark:text-teal-300"
           onClick={()=>set({...row,nodes:[],policies:[]})}>改用策略组节点</button>
-      </div> : <p className={noteClass}>按启用的规则和兜底策略自动关联。{groups.length>1?"拖动可单独调整本订阅的组顺序。":""}</p>}
+      </div> : <p className={noteClass}>按规则、策略组和兜底策略自动关联。{groups.length>1?"拖动可单独调整本订阅的组顺序。":""}</p>}
     </div>
   </>
 }
@@ -103,7 +103,7 @@ function PolicyMembers({row,db,nodes,set}:{row:Library["policies"][number];db:Li
   const chosen=row.members.map(id=>byID.get(id)??{id,name:"失效转发",detail:"已停用或删除"})
   const changeMembers=(members:string[])=>set({...row,members})
   return <>
-    <Checkbox label="使用全部可用转发（含后续新增）" checked={row.all} onChange={all=>set({...row,all})}/>
+    <Checkbox label="使用全部可用转发（不含独立节点）" checked={row.all} onChange={all=>set({...row,all})}/>
     {!row.all && <>
       <Checks title="指定成员" items={choices} selected={row.members} onChange={changeMembers}/>
       {chosen.length>0&&<div className="space-y-2">
@@ -114,7 +114,7 @@ function PolicyMembers({row,db,nodes,set}:{row:Library["policies"][number];db:Li
   </>
 }
 
-function RulesEditor({db,row,set}:{db:Library;row:Library["rules"][number];set:(v:Row)=>void}) {
+function RulesEditor({db,row,nodes,set}:{db:Library;row:Library["rules"][number];nodes:Endpoint[];set:(v:Row)=>void}) {
   const hints:Record<string,string>={"IP-CIDR":"192.168.0.0/16","IP-CIDR6":"fd00::/8",GEOIP:"CN",GEOSITE:"cn","DOMAIN-KEYWORD":"github"}
   return <>
     <Select label="匹配类型" value={row.match} items={options(matchTypes)} onChange={match=>set({...row,match,value:match==="RULE-SET"?db.sets[0]?.id??"":""})}/>
@@ -123,13 +123,13 @@ function RulesEditor({db,row,set}:{db:Library;row:Library["rules"][number];set:(
       {!db.sets.length && <Link className="text-sm underline" to="/subscriptions/sets">先创建规则集</Link>}
     </> : <Field label="匹配内容"><Input required value={row.value} placeholder={hints[row.match]??"example.com"}
       onChange={e=>set({...row,value:e.target.value})}/></Field>}
-    <Select label="目标策略" value={row.target} items={names([...builtins,...db.policies])} onChange={target=>set({...row,target})}/>
+    <Select label="目标策略" value={row.target} items={names(ruleTargetOptions(db,nodes))} onChange={target=>set({...row,target})}/>
     <Checkbox label="启用规则" checked={row.enabled} onChange={enabled=>set({...row,enabled})}/>
   </>
 }
 
 function EditorFields({row,db,nodes,set}:{row:Row;db:Library;nodes:Endpoint[];set:(v:Row)=>void}) {
-  if (row.kind==="rules") return <RulesEditor row={row} db={db} set={set}/>
+  if (row.kind==="rules") return <RulesEditor row={row} db={db} nodes={nodes} set={set}/>
   const title=pages[row.kind].item+"名称"
   return <>
     <Field label={title}><Input required maxLength={100} value={row.name} placeholder={"输入"+title} onChange={e=>set({...row,name:e.target.value})}/></Field>
@@ -169,9 +169,9 @@ function rowCells(row:Row,db:Library,nodes:Endpoint[]) {
   switch (row.kind) {
     case "subscriptions": {
       const groups=includedPolicies(db,row)
-      return [row.name,named(db.templates,row.template),includedNodeCount(groups,row,nodes),groups.length,includedRules(db,row).length+" + MATCH",targetName(db,row.fallback)]
+      return [row.name,named(db.templates,row.template),includedNodeCount(groups,row,nodes,db.rules),groups.length,includedRules(db,row).length+" + MATCH",targetName(db,row.fallback,nodes)]
     }
-    case "rules":return [<Badge variant="secondary">{row.match}</Badge>,row.match==="RULE-SET"?named(db.sets,row.value):row.value,targetName(db,row.target),<span className={row.enabled?"text-teal-700 dark:text-teal-300":"text-muted-foreground"}>{row.enabled?"已启用":"已停用"}</span>]
+    case "rules":return [<Badge variant="secondary">{row.match}</Badge>,row.match==="RULE-SET"?named(db.sets,row.value):row.value,targetName(db,row.target,nodes),<span className={row.enabled?"text-teal-700 dark:text-teal-300":"text-muted-foreground"}>{row.enabled?"已启用":"已停用"}</span>]
     case "policies":return [row.name,policyTypes[row.type]+" · "+row.type,row.all?"全部可用转发":row.members.length+" 个成员",row.type==="select"?"—":row.url,row.type==="select"?"—":row.interval+" 秒"]
     case "sets":return [row.name,row.source==="inline"?"内联":"远程",row.behavior,row.source==="inline"?"—":row.format,row.source==="inline"?entries(row).length+" 条":row.url,row.source==="inline"?"—":row.interval+" 秒"]
     case "templates":return [row.name,db.subscriptions.filter(s=>s.template===row.id).length+" 份"]

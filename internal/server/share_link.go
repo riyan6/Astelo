@@ -46,10 +46,10 @@ func (p profile) shareLink(name, host string, port int) string {
 }
 
 func (t tx) v2rayNRender(c clashSettings, sub clashSubscription) []byte {
-	nodes := t.subscriptionNodes(sub, c.selectedPolicies(sub))
+	nodes := t.subscriptionNodes(c, sub, c.selectedPolicies(sub))
 	links := make([]string, 0, len(nodes))
 	for _, n := range nodes {
-		_, p := t.readProfile(n.active)
+		p := t.subscriptionProfile(n)
 		links = append(links, p.shareLink(n.Name, n.host, n.port))
 	}
 	return []byte(base64.StdEncoding.EncodeToString([]byte(strings.Join(links, "\n"))))

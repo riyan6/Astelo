@@ -26,4 +26,7 @@ var Clash string
 //go:embed 008_forward_names_latency.sql
 var ForwardNamesLatency string
 
-const Version = 8
+//go:embed 009_direct_nodes.sql
+var DirectNodes string
+
+const Version = 9

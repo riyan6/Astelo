@@ -13,6 +13,7 @@ IMAGE
       -v "${RUNNER_TEMP:?}/beta9/astelo-agent:/beta9-agent:ro" -v "$RUNNER_TEMP/beta12/astelo-agent:/beta12-agent:ro" -v "$RUNNER_TEMP/beta13/astelo-agent:/beta13-agent:ro" \
       -v "$RUNNER_TEMP/beta14/astelo-agent:/beta14-agent:ro" \
       -v "$RUNNER_TEMP/beta15/astelo-agent:/beta15-agent:ro" \
+      -v "$RUNNER_TEMP/beta16/astelo-agent:/beta16-agent:ro" \
       -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" "$image" bash /test guest "$port"
   done
   exit 0
@@ -168,7 +169,7 @@ if [[ -f /.dockerenv || -f /beta9-agent ]]; then
   check
   echo "Verified beta.9 OpenRC Agent upgrade on port $port"
 fi
-for v in 12 13 14 15; do
+for v in 12 13 14 15 16; do
   [[ -f /beta$v-agent ]] || continue
   rc-service astelo-agent stop
   install -m 0755 "/beta$v-agent" /opt/astelo/astelo-agent

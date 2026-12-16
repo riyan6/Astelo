@@ -4,6 +4,7 @@ import {
   ActivityIcon,
   CommandIcon,
   GlobeIcon,
+  NetworkIcon,
   HistoryIcon,
   LayoutDashboardIcon,
   RouteIcon,
@@ -56,6 +57,7 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
             { title: "线路管理", url: "/lines", icon: <RouteIcon />, count: lines.length },
             { title: "落地管理", url: "/exits", icon: <GlobeIcon />, count: exits.length },
             { title: "转发管理", url: "/forwards", icon: <ArrowLeftRightIcon />, count: rules.length },
+            { title: "节点管理", url: "/nodes", icon: <NetworkIcon /> },
           ]}
         />
         <NavMain
