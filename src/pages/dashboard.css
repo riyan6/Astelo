@@ -137,7 +137,7 @@
   font-size: 13px;
 }
 
-.topology-exit small { margin: 0 0 0 auto; }
+.topology-exit small { margin: 0; margin-inline-start: auto; min-inline-size: 0; }
 .topology-exit[data-active="false"]:not(:hover, [aria-pressed="true"]) {
   background: color-mix(in srgb, var(--node) 65%, var(--canvas));
   color: color-mix(in srgb, var(--foreground) 70%, var(--canvas));

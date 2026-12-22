@@ -5,7 +5,6 @@ import {
   ScanIcon,
   ChevronDownIcon,
   ActivityIcon,
-  EyeOffIcon,
   MaximizeIcon,
   MonitorIcon,
   MinimizeIcon,
@@ -24,13 +23,14 @@ import { Button } from "@/components/ui/button"
 import { latency, latencyText, useSampleTime, useTrend } from "@/lib/latency"
 import "./dashboard.css"
 
-function NodeBadges({ port, protocol }: { port?: number; protocol?: string }) {
+function NodeBadges({ port, protocol, note }: { port?: number; protocol?: string; note?: string }) {
   return (
     <span className="topology-badges">
       <Badge variant="outline" className="topology-port">
         {port ? `:${port}` : "未配置"}
       </Badge>
       {protocol && <Badge variant="secondary" data-protocol={protocol}>{protocol}</Badge>}
+      {note && <small className="truncate" title={note}>{note}</small>}
     </span>
   )
 }
@@ -263,22 +263,6 @@ export function DashboardPage() {
   const targets = sources.map(({ rule }) => exits.findIndex((exit) => exit.profileId === rule?.exit.profileId))
   const [collapsed, setCollapsed] = useState<string[]>([])
   const [showLatency, setShowLatency] = useState(true)
-  const [hideIP, setHideIP] = useState(() => {
-    try {
-      return localStorage.getItem("astelo.topology.hideIP") === "1"
-    } catch {
-      return false
-    }
-  })
-
-  function toggleHideIP() {
-    setHideIP(!hideIP)
-    try {
-      localStorage.setItem("astelo.topology.hideIP", hideIP ? "0" : "1")
-    } catch {
-      // 禁用本地存储时，仍可在当前页面切换。
-    }
-  }
 
   const time = useSampleTime()
   // 分组标题占半行，折叠后的连线仍指向标题中心。
@@ -419,16 +403,6 @@ export function DashboardPage() {
                   <span>延迟</span>
                 </button>
                 <button
-                  className="topology-control delay-toggle"
-                  aria-label="隐藏 IP"
-                  title={hideIP ? "显示 IP" : "隐藏 IP"}
-                  aria-pressed={hideIP}
-                  onClick={toggleHideIP}
-                >
-                  <EyeOffIcon />
-                  <span>隐藏 IP</span>
-                </button>
-                <button
                   className="topology-control"
                   aria-label="缩小"
                   title="缩小"
@@ -564,13 +538,11 @@ export function DashboardPage() {
                       <button
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
-                        title={rule.failure || (hideIP
-                          ? `${rule.name} · ${line.region} → ${rule.exit.name}`
-                          : `${rule.name} · ${line.region} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`)}
+                        title={rule.failure || `${rule.name} · ${line.region} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
                         aria-label={[
                           line.region,
                           rule.name,
-                          hideIP ? `入口端口 ${entry.port}` : rule.address,
+                          rule.address,
                           rule.status,
                           rule.failure,
                           rule.exit.name,
@@ -658,7 +630,7 @@ export function DashboardPage() {
                         {!collapsed.includes(region) && (
                           <button
                             className="topology-node topology-exit disabled:opacity-40"
-                            title={`${name} · ${proxyProtocolLabel(exits[id].profileType) || "未选择协议"}${hideIP ? "" : " · " + endpoint(host, port)}`}
+                            title={`${name} · ${proxyProtocolLabel(exits[id].profileType) || "未选择协议"} · ${endpoint(host, port)}`}
                             aria-pressed={destination === id}
                             disabled={
                               busy ||
@@ -688,9 +660,12 @@ export function DashboardPage() {
                             <span className="topology-heading">
                               <NodeFlag region={region} className="topology-flag" />
                               <span className="truncate">{name}</span>
-                              <small className="truncate">{exits[id].localLineId && !exits[id].localReady ? "等待 Agent" : profileName || provider}</small>
                             </span>
-                            <NodeBadges port={port} protocol={proxyProtocolLabel(exits[id].profileType)} />
+                            <NodeBadges
+                              port={port}
+                              protocol={proxyProtocolLabel(exits[id].profileType)}
+                              note={exits[id].localLineId && !exits[id].localReady ? "等待 Agent" : profileName || provider}
+                            />
                           </button>
                         )}
                       </Fragment>
@@ -703,7 +678,7 @@ export function DashboardPage() {
           {lines.length > 0 && exits.length > 0 && (
             <div className="topology-hint" aria-live="polite">
               {source !== null
-                ? `${sources[source].rule?.name}${hideIP ? "" : " " + sources[source].rule?.address} · 仅可切换已选落地，换址将断开当前连接`
+                ? `${sources[source].rule?.name} ${sources[source].rule?.address} · 仅可切换已选落地，换址将断开当前连接`
                 : destination !== null
                   ? `${exits[destination].name} · 选择已绑定的转发，换址将断开当前连接`
                   : sources.some((s) => s.rule)

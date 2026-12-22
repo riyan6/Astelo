@@ -61,6 +61,14 @@ func random(n int) string {
 	check(err)
 	return base64.RawURLEncoding.EncodeToString(b)
 }
+func newUUID() string {
+	var b [16]byte
+	_, err := rand.Read(b[:])
+	check(err)
+	b[6] = (b[6] & 0x0f) | 0x40
+	b[8] = (b[8] & 0x3f) | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[0:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
 func encode(v any) []byte { b, e := json.Marshal(v); check(e); return b }
 func decode(b []byte, v any) {
 	if strings.TrimSpace(string(b)) == "null" || protocol.Strict(b, v) != nil {

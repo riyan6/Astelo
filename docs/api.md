@@ -6,7 +6,7 @@
 |---|---|
 |POST /auth/login，GET /auth/me，POST /auth/logout|登录返回 email、csrfToken、expiresAt，注销返回 204|
 |GET /network|revision、lines、exits、rules、lineStates 的一致视图|
-|POST /lines、/exits、/rules|新增完整对象，id 由调用者生成|
+|POST /lines、/exits、/rules|新增完整对象；`POST /lines` 可省略 `id` 自动生成 UUID v4，`/exits` 和 `/rules` 的 `id` 由调用者生成|
 |PUT 或 DELETE /lines/{id}、/exits/{id}、/rules/{id}|全量替换可写字段或删除，删除无正文|
 |POST /exits/import|items 数组 1–500 条，同一事务，允许省略 id，返回 ids|
 |POST /rules/{id}/switch|exitId、profileId 必填。已启用规则更换目标主机或端口后断开旧会话|

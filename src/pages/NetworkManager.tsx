@@ -183,19 +183,22 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     setError("")
     setRev(revision)
     setEditing(!!item)
-    const prefix = isLine ? "LINE" : "EXIT"
+    if (item) {
+      setDraft({ ...item })
+      return
+    }
+    if (isLine) {
+      setDraft(blankLine())
+      return
+    }
     const max = items.reduce((value, node) => {
-      const match = new RegExp(`^${prefix}-(\\d+)$`, "i").exec(node.id)
+      const match = /^EXIT-(\d+)$/i.exec(node.id)
       return match ? Math.max(value, Number(match[1])) : value
     }, 0)
-    setDraft(
-      item
-        ? { ...item }
-        : {
-            ...(isLine ? blankLine() : blankExit()),
-            id: `${prefix}-${String(max + 1).padStart(2, "0")}`,
-          },
-    )
+    setDraft({
+      ...blankExit(),
+      id: `EXIT-${String(max + 1).padStart(2, "0")}`,
+    })
   }
   function setField(key: string, value: string | number | undefined) {
     setDraft((current) => (current ? { ...current, [key]: value } : current))
@@ -204,10 +207,10 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     event.preventDefault()
     if (!draft) return
     try {
-      if (!draft.id.trim() || !draft.name.trim() || !draft.region || !draft.host.trim())
-        throw new Error("请填写编号、名称、地区和地址")
+      if ((!isLine && !draft.id.trim()) || !draft.name.trim() || !draft.region || !draft.host.trim())
+        throw new Error(isLine ? "请填写名称、地区和地址" : "请填写编号、名称、地区和地址")
       if (!validateHost(draft.host.trim())) throw new Error("请输入有效的地址")
-      if (!editing && items.some((item) => item.id.toLowerCase() === draft.id.trim().toLowerCase()))
+      if (!isLine && !editing && items.some((item) => item.id.toLowerCase() === draft.id.trim().toLowerCase()))
         throw new Error("编号已存在")
       if ("port" in draft && (!Number.isInteger(draft.port) || draft.port < 1 || draft.port > 65535))
         throw new Error("端口须为 1 到 65535 的整数")
@@ -406,7 +409,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                 </>
               )}
               <TableHead>服务商</TableHead>
-              <TableHead>到期时间</TableHead>
               <TableHead>备注</TableHead>
               <TableHead className="sticky right-0 z-10 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
             </TableRow>
@@ -454,7 +456,6 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                     </>
                   )}
                   <TableCell className="max-w-36 truncate" title={item.provider}>{item.provider || "—"}</TableCell>
-                  <TableCell>{item.expires || "—"}</TableCell>
                   <TableCell className="max-w-40 truncate text-muted-foreground" title={item.remark}>{item.remark || "—"}</TableCell>
                   <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">
                     <div className="flex items-center justify-end gap-0.5">
@@ -527,17 +528,19 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               onSubmit={submit}
               className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto p-4 text-sm"
             >
-              <div className="grid grid-cols-2 gap-3">
-                <div className="grid min-w-0 gap-2">
-                  <Label htmlFor="field-id">编号 *</Label>
-                  <Input
-                    id="field-id"
-                    required
-                    value={draft.id}
-                    disabled={editing}
-                    onChange={(event) => setField("id", event.target.value)}
-                  />
-                </div>
+              <div className={isLine ? "grid min-w-0 gap-2" : "grid grid-cols-2 gap-3"}>
+                {!isLine && (
+                  <div className="grid min-w-0 gap-2">
+                    <Label htmlFor="field-id">编号 *</Label>
+                    <Input
+                      id="field-id"
+                      required
+                      value={draft.id}
+                      disabled={editing}
+                      onChange={(event) => setField("id", event.target.value)}
+                    />
+                  </div>
+                )}
                 <div className="grid min-w-0 gap-2">
                   <Label htmlFor="field-name">名称 *</Label>
                   <Input
@@ -615,23 +618,12 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                   />
                 </div>
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                {"agent" in draft && (
-                  <div className="grid min-w-0 content-start gap-2">
-                    <Label htmlFor="node-status">Agent 状态</Label>
-                    <span id="node-status" className="flex h-9 items-center">{draft.agent}</span>
-                  </div>
-                )}
-                <div className={isLine ? "col-span-2 grid gap-2" : "grid gap-2"}>
-                  <Label htmlFor="field-expires">到期时间</Label>
-                  <Input
-                    id="field-expires"
-                    type="date"
-                    value={draft.expires}
-                    onChange={(event) => setField("expires", event.target.value)}
-                  />
+              {"agent" in draft && (
+                <div className="grid min-w-0 content-start gap-2">
+                  <Label htmlFor="node-status">Agent 状态</Label>
+                  <span id="node-status" className="flex h-9 items-center">{draft.agent}</span>
                 </div>
-              </div>
+              )}
               <div className="grid min-w-0 gap-2">
                 <Label htmlFor="field-remark">备注</Label>
                 <Input

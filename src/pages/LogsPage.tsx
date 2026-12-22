@@ -1,34 +1,40 @@
 import { useEffect, useMemo, useState } from "react"
+import { PageLoadError } from "@/components/loading-screen"
 import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
+import { useGlobalLoading } from "@/lib/loading"
 import { api } from "@/lib/network"
 
 export function LogsPage() {
   type Item = { time: number; action: string; detail: string }
   const [logs, setLogs] = useState<Item[]>([])
+  const [loaded, setLoaded] = useState(false)
+  const [retry, setRetry] = useState(0)
   const [error, setError] = useState("")
   useEffect(() => {
     let active = true
-    const refresh = () => {
-      if (!document.hidden)
-        void api<{ items: Item[] }>("logs")
-          .then((r) => {
-            if (active) {
-              setLogs(r.items)
-              setError("")
-            }
-          })
-          .catch((e) => {
-            if (active) setError(String(e))
-          })
+    const load = () => {
+      void api<{ items: Item[] }>("logs")
+        .then((r) => {
+          if (active) {
+            setLogs(r.items)
+            setError("")
+            setLoaded(true)
+          }
+        })
+        .catch((e) => {
+          if (active) setError(e instanceof Error && e.message ? e.message : "读取操作日志失败")
+        })
     }
-    refresh()
-    const timer = setInterval(refresh, 10000)
+    load()
+    const timer = setInterval(() => {
+      if (!document.hidden) load()
+    }, 10000)
     return () => {
       active = false
       clearInterval(timer)
     }
-  }, [])
+  }, [retry])
   const [query, setQuery] = useState("")
   const [action, setAction] = useState("")
   const actions = useMemo(() => Array.from(new Set(logs.map((log) => log.action))), [logs])
@@ -39,6 +45,23 @@ export function LogsPage() {
         (!action || log.action === action) &&
         `${log.action} ${log.detail}`.toLowerCase().includes(query.trim().toLowerCase()),
     )
+
+  useGlobalLoading(!loaded && !error, "正在读取操作日志")
+
+  if (!loaded) {
+    if (error) {
+      return (
+        <PageLoadError
+          message={error}
+          onRetry={() => {
+            setError("")
+            setRetry((n) => n + 1)
+          }}
+        />
+      )
+    }
+    return null
+  }
 
   return (
     <div className="flex min-w-0 flex-col gap-5 p-3 @xl/main:p-5 @4xl/main:p-6">

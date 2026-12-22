@@ -2,6 +2,7 @@ import { lazy, Suspense } from "react"
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom"
 
 import { AdminLayout } from "@/components/admin-layout"
+import { GlobalLoadingFallback, GlobalLoadingOverlay } from "@/components/loading-screen"
 import { Toaster } from "@/components/ui/sonner"
 import { TooltipProvider } from "@/components/ui/tooltip"
 import { LoginPage } from "@/pages/LoginPage"
@@ -32,13 +33,7 @@ export function App() {
   return (
     <TooltipProvider>
       <BrowserRouter>
-        <Suspense
-          fallback={
-            <div className="flex min-h-svh items-center justify-center text-sm text-muted-foreground">
-              加载中...
-            </div>
-          }
-        >
+        <Suspense fallback={<GlobalLoadingFallback label="正在加载页面" opaque />}>
           <Routes>
             <Route path="/" element={<Navigate to="/login" replace />} />
             <Route path="/login" element={<LoginPage />} />
@@ -61,6 +56,7 @@ export function App() {
           </Routes>
         </Suspense>
       </BrowserRouter>
+      <GlobalLoadingOverlay />
       <Toaster position="top-center" duration={2200} />
     </TooltipProvider>
   )

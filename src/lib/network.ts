@@ -144,7 +144,14 @@ type Network = {
   rules: ForwardRule[]
   lineStates: LineState[]
 }
-type View = Network & { email: string; loaded: boolean; storageError: string; busy: boolean }
+type View = Network & {
+  email: string
+  loaded: boolean
+  storageError: string
+  busy: boolean
+  proxyNodeCount?: number
+  subscriptionCount?: number
+}
 type Operation = {
   state: string
   operationId: string | null
@@ -160,6 +167,8 @@ const empty: View = {
   loaded: false,
   storageError: "",
   busy: false,
+  proxyNodeCount: undefined,
+  subscriptionCount: undefined,
 }
 let view = empty,
   csrf = "",
@@ -220,24 +229,44 @@ export async function logout() {
   await api("auth/logout", "POST", {})
   clear()
 }
+export function setProxyNodeCount(count: number) {
+  if (view.proxyNodeCount !== count) update({ proxyNodeCount: count })
+}
+export function setSubscriptionCount(count: number) {
+  if (view.subscriptionCount !== count) update({ subscriptionCount: count })
+}
 export function startNetwork() {
   let alive = true,
     timer = 0
   const tick = async () => {
     window.clearTimeout(timer)
     if (!alive || document.hidden) return
-    try {
-      if (!csrf || !view.email) {
-        const user = await api<{ email: string; csrfToken: string }>("auth/me")
-        if (!alive) return
-        csrf = user.csrfToken
-        update({ email: user.email })
-      }
-      await reload()
-    } catch (e) {
-      if (alive) update({ storageError: String(e) })
+    const generation = session
+    if (!view.loaded && view.storageError) update({ storageError: "" })
+    const results = await Promise.allSettled([
+      !csrf || !view.email
+        ? api<{ email: string; csrfToken: string }>("auth/me").then((user) => {
+            if (!alive || generation !== session) return
+            csrf = user.csrfToken
+            update({ email: user.email })
+          })
+        : Promise.resolve(),
+      reload(),
+      view.proxyNodeCount === undefined
+        ? api<{ nodes: unknown[] }>("proxy-nodes").then((res) => {
+            if (alive && generation === session) setProxyNodeCount(res.nodes.length)
+          })
+        : Promise.resolve(),
+      view.subscriptionCount === undefined
+        ? api<{ library: { subscriptions: unknown[] } }>("clash").then((res) => {
+            if (alive && generation === session) setSubscriptionCount(res.library.subscriptions.length)
+          })
+        : Promise.resolve(),
+    ])
+    if (results[0].status === "rejected" && alive && generation === session) {
+      update({ storageError: String(results[0].reason) || "读取配置失败" })
     }
-    if (alive)
+    if (alive && generation === session)
       timer = window.setTimeout(
         tick,
         view.lineStates.some(
@@ -260,15 +289,16 @@ export function startNetwork() {
 }
 async function reload() {
   const seq = ++sequence
+  const generation = session
   try {
     const n = await api<Network>("network")
-    if (seq !== sequence || n.revision < view.revision) return
+    if (seq !== sequence || generation !== session || n.revision < view.revision) return
     lastSuccess = new Date().toLocaleString()
     update({ ...n, loaded: true, storageError: "" })
     void loadMatrix(n.revision)
   } catch (e) {
-    if (seq === sequence)
-      update({ storageError: String(e) + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
+    if (seq === sequence && generation === session)
+      update({ storageError: (String(e) || "读取配置失败") + (lastSuccess ? " · 上次更新 " + lastSuccess : "") })
   }
 }
 export const localAgentHint = "本机落地需要 beta.10 或更高版本的 Agent 上线。"
@@ -369,7 +399,20 @@ export function useNetwork() {
       return write(
         editing ? "lines/" + id : "lines",
         editing ? "PUT" : "POST",
-        { id, name, host, type, region, provider, remark, expires, entryHost, entryPort, listenPort, additionalMappings: l.additionalMappings ?? [] },
+        {
+          ...(editing ? { id } : {}),
+          name,
+          host,
+          type,
+          region,
+          provider,
+          remark,
+          expires,
+          entryHost,
+          entryPort,
+          listenPort,
+          additionalMappings: l.additionalMappings ?? [],
+        },
         rev,
       )
     },

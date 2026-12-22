@@ -1,5 +1,7 @@
-import { useEffect, type CSSProperties } from "react"
+import { Suspense, useEffect, useState, type CSSProperties } from "react"
 import { PendingLines } from "./line-status"
+import { GlobalLoadingFallback, PageLoadError } from "./loading-screen"
+import { useGlobalLoading } from "@/lib/loading"
 import { startNetwork, useNetwork } from "@/lib/network"
 import { Outlet, useLocation } from "react-router-dom"
 
@@ -25,14 +27,29 @@ const ROUTE_TITLES: Record<string, string> = {
 
 export function AdminLayout() {
   const { storageError, loaded } = useNetwork()
-  useEffect(startNetwork, [])
+  const [attempt, setAttempt] = useState(0)
+  useEffect(startNetwork, [attempt])
   const { pathname } = useLocation()
   const title = ROUTE_TITLES[pathname] ?? "控制台概览"
   useEffect(() => {
     window.scrollTo(0, 0)
   }, [pathname])
 
-  if (!loaded) return <p className="p-6">{storageError || "正在读取配置…"}</p>
+  useGlobalLoading(!loaded && !storageError, "正在读取配置", { opaque: true })
+
+  if (!loaded) {
+    if (storageError) {
+      return (
+        <PageLoadError
+          fullscreen
+          message={storageError}
+          onRetry={() => setAttempt((n) => n + 1)}
+        />
+      )
+    }
+    return <div className="min-h-svh bg-background" />
+  }
+
   return (
     <SidebarProvider
       style={
@@ -53,7 +70,9 @@ export function AdminLayout() {
         )}
         <div className="flex flex-1 flex-col">
           <div className="@container/main flex flex-1 flex-col gap-2">
-            <Outlet />
+            <Suspense fallback={<GlobalLoadingFallback label="正在加载页面" />}>
+              <Outlet />
+            </Suspense>
           </div>
         </div>
       </SidebarInset>

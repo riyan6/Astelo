@@ -2,13 +2,15 @@ import { useEffect, useState, type FormEvent } from "react"
 import { LinkIcon, PencilIcon, PlusIcon, RefreshCwIcon, Trash2Icon } from "lucide-react"
 import { toast } from "sonner"
 
+import { PageLoadError } from "@/components/loading-screen"
+import { useGlobalLoading } from "@/lib/loading"
 import { ProfileFields, ProfileLinkField } from "@/components/proxy-profile-fields"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { blankProfile, editableProfile, parseProfile, validateProfile, type ProfileMetadata } from "@/lib/exit-profiles"
-import { api, endpoint } from "@/lib/network"
+import { api, endpoint, setProxyNodeCount } from "@/lib/network"
 
 type Node = ProfileMetadata & {id:string; revision:number}
 type NodeView = {nodes:Node[]}
@@ -25,14 +27,18 @@ export default function ProxyNodesPage() {
   const [raw, setRaw] = useState("")
   useEffect(()=>{
     let live=true
-    void api<NodeView>("proxy-nodes").then(v=>{if(live)setView(v)}).catch(e=>{if(live)setLoadError(e.message)})
+    void api<NodeView>("proxy-nodes").then(v=>{if(live)setView(v)}).catch(e=>{if(live)setLoadError(e instanceof Error&&e.message?e.message:"读取节点失败")})
     return ()=>{ live=false }
   },[])
+  useEffect(()=>{
+    if(view) setProxyNodeCount(view.nodes.length)
+  },[view])
+  useGlobalLoading(!view && !loadError, "正在读取节点")
   async function refresh(){
     setLoadError("")
     setBusy(true)
     try {setView(await api<NodeView>("proxy-nodes"))}
-    catch(e){setLoadError(e instanceof Error?e.message:"刷新失败")}
+    catch(e){setLoadError(e instanceof Error&&e.message?e.message:"刷新失败")}
     finally{setBusy(false)}
   }
   function choose(next:typeof mode,node:Node|null=null) {
@@ -78,6 +84,10 @@ export default function ProxyNodesPage() {
     }catch(e){toast.error(e instanceof Error?e.message:"删除失败")}
     finally{setBusy(false)}
   }
+  if(!view) {
+    if(loadError) return <PageLoadError message={loadError} onRetry={()=>void refresh()}/>
+    return null
+  }
   return <div className="p-3 @xl/main:p-4">
     <section className="min-w-0 overflow-hidden rounded-xl border bg-card">
       <div className="flex flex-wrap items-center gap-2 p-4">
@@ -104,8 +114,8 @@ export default function ProxyNodesPage() {
               <Button size="icon-sm" variant="ghost" title="删除" className="text-destructive" aria-label={"删除 "+n.name} disabled={busy} onClick={()=>void remove(n)}><Trash2Icon/></Button>
             </TableCell>
           </TableRow>)}
-          {!view?.nodes.length&&<TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">
-            {view?"还没有节点，点击新增或粘贴 ss://、vless:// 链接":loadError?"读取失败，请刷新":"正在读取节点…"}
+          {!view.nodes.length&&<TableRow><TableCell colSpan={6} className="h-28 text-center text-muted-foreground">
+            还没有节点，点击新增或粘贴 ss://、vless:// 链接
           </TableCell></TableRow>}
         </TableBody>
       </Table>

@@ -166,13 +166,21 @@ func (t tx) mutate(method, path string, b []byte) M {
 	case kind == "lines" && (method == "POST" && len(parts) == 1 || method == "PUT" && len(parts) == 2):
 		var l Line
 		decode(b, &l)
-		detail = l.ID + " " + clean(l.Name, 100)
 		if method == "POST" {
+			if l.ID == "" {
+				l.ID = newUUID()
+			}
+			detail = l.ID + " " + clean(l.Name, 100)
 			if l.Type != "" {
 				l.Type = requiredProxyType(l.Type)
 			}
 			t.addLine(l)
+			ids = []string{l.ID}
 		} else {
+			if l.ID == "" {
+				l.ID = id
+			}
+			detail = l.ID + " " + clean(l.Name, 100)
 			require(id == l.ID, "编号不可修改")
 			if l.Type == "" {
 				t.scan("select type from lines where id=?", []any{id}, &l.Type)

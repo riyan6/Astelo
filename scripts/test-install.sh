@@ -74,7 +74,7 @@ def network():
     assert response.status == 200
     return json.load(response)
 def write(path, data, method="POST"):
-    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case in ("12","13","14","15","16"))):
+    if path == "rules" and (phase in ("after","low","hot") or (phase == "before" and case in ("12","13","14","15","16","17"))):
         x = next(x for x in network()["exits"] if x["id"] == data["exitId"])
         if not x.get("profiles"):
             write("profiles", dict(exitId=x["id"],host=x["host"],port=x["port"],protocol="Shadowsocks",method="aes-256-gcm",password="fixture"))
@@ -96,20 +96,20 @@ line, old, new = "U"+case, "Old"+case, "New"+case
 if phase == "before":
     write("lines", {"type":"VLESS","id":line,"host":line.lower()+".example","region":"日本","name":"test"})
     add_target(old)
-    if case not in ("4","5","6","7","8","9","12","13","14","15","16"):
+    if case not in ("4","5","6","7","8","9","12","13","14","15","16","17"):
         assert not next(x for x in network()["exits"] if x["id"] == old)["approved"]
     else:
         write("rules", {"id":"Existing","lineId":line,"exitId":old,"port":10003,
                         "enabled":True,"compatGroup":"test"})
         write("lines", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example"})
-    if case in ("13","14","15","16"):
+    if case in ("13","14","15","16","17"):
         conn.request("GET", "/api/v1/clash", headers=headers)
         view = json.load(conn.getresponse())
         node = view["nodes"][0]["id"]
         library = dict(templates=[dict(id="t",kind="templates",name="T",header="mode: rule")],
                        policies=[dict(id="p",kind="policies",name="P",type="select",all=True,nodes=[])],
                        subscriptions=[dict(id="s",kind="subscriptions",name="S",template="t",nodes=[node],fallback="p")])
-        if case in ("14","15","16"):
+        if case in ("14","15","16","17"):
             # beta.14 saves subscriptions by policy closure with explicit policy members.
             library["subscriptions"][0].pop("nodes")
             library["policies"][0].update(all=False, members=["node:"+node, "REJECT"])
@@ -193,10 +193,10 @@ else:
     assert "panelApproval" not in state
     direct = next(x for x in state["lines"] if x["id"] == line)
     assert not direct.get("entryHost") and not direct.get("listenPort")
-    if case in ("4","5","6","7","8","9","12","13","14","15","16"):
+    if case in ("4","5","6","7","8","9","12","13","14","15","16","17"):
         existing = next(r for r in state["rules"] if r["id"] == "Existing")
         assert existing["port"] == 10003 and existing["enabled"]
-        if case in ("12","13","14","15","16"):
+        if case in ("12","13","14","15","16","17"):
             assert existing["name"] == "转发 10003" and existing["profileId"] in existing["profileIds"]
         write("lines/L1", {"type":"VLESS","id":"L1","name":"Test","region":"日本","host":"entry.example",
                            "entryHost":"external.example","entryPort":24403,"listenPort":10001}, "PUT")
@@ -208,7 +208,7 @@ else:
         write("rules", {"id":"R"+target, "lineId":line,"exitId":target, "port":port,
                         "enabled":True,"compatGroup":"test"})
     assert {r["exitId"] for r in network()["rules"] if r["lineId"] == line and r["enabled"]} == {old,new}
-    if case in ("13","14","15","16"):
+    if case in ("13","14","15","16","17"):
         # A legacy "all" group or explicit members must not publish the extra forwards created after upgrade.
         path = pathlib.Path("/root/ci-clash-url").read_text()
         conn.request("GET", "/api/v1/clash/links/s", headers=headers)
@@ -220,7 +220,7 @@ else:
         payload = res.read()
         config = payload.decode()
         assert config.count("server: ") == 1 and f"server: u{case}.example" in config and "port: 10003" in config
-        if case in ("14","15","16"):
+        if case in ("14","15","16","17"):
             assert "REJECT" in config
         if case == "16":
             import sqlite3
@@ -277,14 +277,14 @@ wait_port() {
   exit 1
 }
 install -m 0755 "$2/beta4/astelo-server" /opt/astelo/bootstrap-v1
-for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 16 4; do
+for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 16 17 4; do
   v=${fixture%signer}
   dir=$2/beta$v
   [[ $("$dir/astelo-server" --version) == v0.1.0-beta."$v" ]]
   systemctl stop astelo-server
   mkdir "/root/previous-$fixture"
   mv /var/lib/astelo/server.db* "/root/previous-$fixture/"
-  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 || $v == 13 || $v == 14 || $v == 15 || $v == 16 ]]; then
+  if [[ $v == 5 || $v == 6 || $v == 7 || $v == 8 || $v == 9 || $v == 12 || $v == 13 || $v == 14 || $v == 15 || $v == 16 || $v == 17 ]]; then
     install -m 0755 "$dir/astelo-server" /opt/astelo/bootstrap-v2
     runuser -u astelo -- /opt/astelo/bootstrap-v2 migrate
     runuser -u astelo -- /opt/astelo/bootstrap-v2 admin init admin@example.com --password-stdin < /root/astelo-secrets/admin-password
@@ -446,7 +446,7 @@ echo 'Verified second fixed listener in same process with unchanged local policy
 exercise maintenance 4
 test "$agent_pid" = "$(systemctl show -p MainPID --value astelo-agent)"
 # Repair actual predecessor binaries without re-enrollment.
-for v in 12 13 14 15 16; do
+for v in 12 13 14 15 16 17; do
   systemctl stop astelo-agent
   systemctl reset-failed astelo-agent
   install -m 0755 "$2/beta$v/astelo-agent" /opt/astelo/astelo-agent

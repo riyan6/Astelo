@@ -63,6 +63,43 @@ func TestWrites(t *testing.T) {
 		}
 	})
 }
+func TestLineAutoUUID(t *testing.T) {
+	s := database(t)
+	if err := s.Admin("admin@example.org", "temporary-test-password", false); err != nil {
+		t.Fatal(err)
+	}
+	var firstID string
+	var firstResp string
+	body := []byte(`{"host":"auto.example","region":"日本","type":"VLESS","name":"自动编号线路"}`)
+	for i := range 2 {
+		verify(t, s, "", func(x tx) {
+			_, raw := x.write("POST", "lines", `"0"`, "auto-key", body)
+			if i == 0 {
+				res := raw.(M)
+				ids, ok := res["ids"].([]string)
+				if !ok || len(ids) != 1 || !uuidPattern.MatchString(ids[0]) || ids[0][14] != '4' {
+					t.Fatalf("expected uuid v4 in ids, got %#v", res["ids"])
+				}
+				firstID = ids[0]
+				firstResp = string(encode(res))
+				return
+			}
+			if string(encode(raw)) != firstResp {
+				t.Fatalf("idempotent replay mismatch: %s vs %s", encode(raw), firstResp)
+			}
+		})
+	}
+	verify(t, s, "", func(x tx) {
+		x.mutate("PUT", "lines/"+firstID, []byte(`{"host":"auto.example","region":"日本","type":"VLESS","name":"已更新"}`))
+		var name string
+		if !x.scan("select name from lines where id=?", []any{firstID}, &name) || name != "已更新" {
+			t.Fatalf("expected updated line %s, got %q", firstID, name)
+		}
+	})
+	verify(t, s, "VALIDATION_FAILED", func(x tx) {
+		x.mutate("PUT", "lines/"+firstID, []byte(`{"id":"other","host":"auto.example","region":"日本","type":"VLESS","name":"错误"}`))
+	})
+}
 func seed(t *testing.T, s *Server) (string, string) {
 	t.Helper()
 	verify(t, s, "", func(x tx) {

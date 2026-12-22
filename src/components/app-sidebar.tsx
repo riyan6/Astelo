@@ -32,7 +32,7 @@ import {
 } from "@/components/ui/sidebar"
 
 export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
-  const { lines, exits, rules, email } = useNetwork()
+  const { lines, exits, rules, email, proxyNodeCount, subscriptionCount } = useNetwork()
   const { setOpenMobile } = useSidebar()
   return (
     <Sidebar collapsible="offcanvas" {...props}>
@@ -57,13 +57,13 @@ export function AppSidebar(props: React.ComponentProps<typeof Sidebar>) {
             { title: "线路管理", url: "/lines", icon: <RouteIcon />, count: lines.length },
             { title: "落地管理", url: "/exits", icon: <GlobeIcon />, count: exits.length },
             { title: "转发管理", url: "/forwards", icon: <ArrowLeftRightIcon />, count: rules.length },
-            { title: "节点管理", url: "/nodes", icon: <NetworkIcon /> },
+            { title: "节点管理", url: "/nodes", icon: <NetworkIcon />, count: proxyNodeCount },
           ]}
         />
         <NavMain
           label="订阅管理"
           items={[
-            { title: "订阅管理", url: "/subscriptions", icon: <RssIcon /> },
+            { title: "订阅管理", url: "/subscriptions", icon: <RssIcon />, count: subscriptionCount },
             { title: "规则管理", url: "/subscriptions/rules", icon: <ListOrderedIcon /> },
             { title: "策略管理", url: "/subscriptions/policies", icon: <WorkflowIcon /> },
             { title: "规则集", url: "/subscriptions/sets", icon: <LibraryIcon /> },

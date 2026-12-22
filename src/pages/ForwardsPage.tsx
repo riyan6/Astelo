@@ -21,7 +21,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { useIsMobile } from "@/hooks/use-mobile"
 import { ProfileChoices } from "@/components/profile-choices"
 import { activeTarget, ruleError, selectionError, targets } from "@/lib/profile-targets"
-import { endpoint, ingress, mappingAt, mappings, localPortConflict, newId, useNetwork, type ForwardRule } from "@/lib/network"
+import { endpoint, ingress, mappings, localPortConflict, newId, useNetwork, type ForwardRule } from "@/lib/network"
 
 const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
@@ -334,14 +334,10 @@ export function ForwardsPage() {
                   <TableHead className="pl-4">转发名称</TableHead>
                   <TableHead>入口线路</TableHead>
                   <TableHead>入口地址</TableHead>
-                  <TableHead>入口端口</TableHead>
-                  <TableHead>监听端口</TableHead>
                   <TableHead>落地节点</TableHead>
                   <TableHead>地区</TableHead>
                   <TableHead>落地地址</TableHead>
-                  <TableHead>目标端口</TableHead>
                   <TableHead>协议</TableHead>
-                  <TableHead>候选数</TableHead>
                   <TableHead>备注</TableHead>
                   <TableHead className="sticky right-0 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
                 </TableRow>
@@ -350,21 +346,17 @@ export function ForwardsPage() {
                 {visible.map((rule) => {
                   const line = lines.find((item) => item.id === rule.lineId)
                   const exit = activeTarget(rule, exits) ?? exits.find((item) => item.id === rule.exitId)
-                  const mapped = mappingAt(line, rule.port)
-                  const host = mapped ? mapped.entryHost : line?.host
+                  const entryAddress = line ? ingress(line, rule.port) : ""
+                  const exitAddress = exit ? endpoint(exit.host, exit.port) : ""
                   return (
                     <TableRow key={rule.id}>
                       <TableCell className="max-w-48 truncate pl-4 font-medium" title={rule.name}>{rule.name}</TableCell>
                       <TableCell className="max-w-40 truncate" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
-                      <TableCell className="max-w-48 truncate" title={host}>{host || "—"}</TableCell>
-                      <TableCell>{mapped ? mapped.entryPort : rule.port}</TableCell>
-                      <TableCell title={line && endpoint(line.host, rule.port)}>{rule.port}</TableCell>
+                      <TableCell className="max-w-56 truncate" title={entryAddress || undefined}>{entryAddress || "—"}</TableCell>
                       <TableCell className="max-w-40 truncate font-medium" title={exit?.name}>{exit?.name ?? "节点已不存在"}</TableCell>
                       <TableCell>{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
-                      <TableCell className="max-w-48 truncate" title={exit?.host}>{exit?.host ?? "—"}</TableCell>
-                      <TableCell>{exit?.port ?? "—"}</TableCell>
+                      <TableCell className="max-w-56 truncate" title={exitAddress || undefined}>{exitAddress || "—"}</TableCell>
                       <TableCell>{options.find(x => x.profileId === rule.profileId)?.profileType || "—"}</TableCell>
-                      <TableCell>{rule.profileIds?.length ?? "待选择"}</TableCell>
                       <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
                       <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
                     </TableRow>

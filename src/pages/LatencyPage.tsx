@@ -11,6 +11,7 @@ import {
   YAxis,
 } from "recharts"
 import { Button } from "@/components/ui/button"
+import { LoadingScreen } from "@/components/loading-screen"
 import { NodeFlag } from "@/components/node-flag"
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/components/ui/sheet"
 import { endpoint, useNetwork, type ExitNode, type Line as Entry } from "@/lib/network"
@@ -37,10 +38,23 @@ function Trend({
   const stats = result?.data
   if (!stats)
     return (
-      <SheetHeader className="pr-10">
-        <SheetTitle className="break-all">{line.name} → {exit.name}</SheetTitle>
-        <SheetDescription>{result?.error ?? "读取中…"}</SheetDescription>
-      </SheetHeader>
+      <>
+        <SheetHeader className="pr-10">
+          <SheetTitle className="break-all">
+            {line.name} → {exit.name}
+          </SheetTitle>
+          <SheetDescription className="break-all">
+            入口 Agent → 落地 · TCP · {endpoint(exit.host, exit.port)}
+          </SheetDescription>
+        </SheetHeader>
+        {result?.error ? (
+          <p role="alert" className="px-4 text-sm text-destructive">
+            {result.error}
+          </p>
+        ) : (
+          <LoadingScreen label="正在读取历史趋势" className="bg-transparent" />
+        )}
+      </>
     )
   return (
     <>
@@ -217,14 +231,13 @@ export default function LatencyPage() {
                     <th
                       key={exit.id}
                       scope="col"
-                      className="min-w-28 border-b bg-card px-2 py-2 text-center font-medium"
+                      className="min-w-28 border-b bg-card px-2 py-3 text-center font-medium"
                       title={exit.name + " · " + endpoint(exit.host, exit.port)}
                     >
                       <div className="flex items-center justify-center gap-1.5 text-foreground">
                         <NodeFlag className="size-4 shrink-0" region={exit.region} />
                         <span className="max-w-32 truncate">{exit.name}</span>
                       </div>
-                      <span className="mt-0.5 block text-[11px] font-normal">{exit.protocol} · {exit.port}</span>
                     </th>
                   ))}
                 </tr>
@@ -243,7 +256,6 @@ export default function LatencyPage() {
                           <NodeFlag className="size-4 shrink-0" region={line.region} />
                           <span className="max-w-24 truncate @xl/main:max-w-44">{line.name}</span>
                         </div>
-                        <span className="mt-0.5 block text-xs font-normal text-muted-foreground">Agent {line.agent}</span>
                       </th>
                       {targets.map((exit) => {
                         const value = latency(line, exit, time)

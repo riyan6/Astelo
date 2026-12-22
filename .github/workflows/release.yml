@@ -95,7 +95,7 @@ jobs:
             exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs "$1" -test.run "^TestPublicInterfaceRoute$" -test.v -test.count=1 -test.timeout 40s
           ' bash "$dir/agent.test" | tee "$dir/result"
           grep -Fq -- '--- PASS: TestPublicInterfaceRoute ' "$dir/result"
-      - name: Build exact beta.9 and beta.12–15 programs for in-place upgrade tests
+      - name: Build exact beta.9 and beta.12–17 programs for in-place upgrade tests
         run: |
           dir="$RUNNER_TEMP/beta9"
           mkdir "$dir"
@@ -127,6 +127,11 @@ jobs:
           git archive 68c93fa3b162f7ceeab42a4a8bf0d7b01c024fb7 | tar xf - -C "$dir"
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.16" -o astelo-server ./cmd/server)
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.16" -o astelo-agent ./cmd/agent)
+          dir="$RUNNER_TEMP/beta17"
+          mkdir "$dir"
+          git archive cc9150e59348796a2c8ffc3566720c4fbb4e9f56 | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.17" -o astelo-server ./cmd/server)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.17" -o astelo-agent ./cmd/agent)
       - name: Exercise the copied Agent commands on Alpine OpenRC
         run: bash scripts/test-openrc.sh
       - name: Test installation and management upgrade on systemd

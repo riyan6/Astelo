@@ -15,7 +15,9 @@ import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import { useIsMobile } from "@/hooks/use-mobile"
 import { copyLink } from "@/lib/copy-link"
-import { api, newId } from "@/lib/network"
+import { PageLoadError } from "@/components/loading-screen"
+import { useGlobalLoading } from "@/lib/loading"
+import { api, newId, setSubscriptionCount } from "@/lib/network"
 import {
   entries, freshItem, includedPolicies, includedRules, matchTypes, named,
   includedNodeCount, policyChoices, referencedBy, ruleName, ruleTargetOptions, targetName, validateRow,
@@ -193,13 +195,17 @@ export default function SubscriptionsPage({section}:{section:Section}) {
   const [linkOpen,setLinkOpen]=useState("")
   useEffect(()=>{
     let active=true
-    void api<ClashView>("clash").then(v=>{if(active)setView(v)}).catch(e=>{if(active)setLoadError(e.message)})
+    void api<ClashView>("clash").then(v=>{if(active)setView(v)}).catch(e=>{if(active)setLoadError(e instanceof Error&&e.message?e.message:"读取订阅配置失败")})
     return ()=>{active=false}
   },[retry])
-  if(!view) return <div className="space-y-3 p-4">
-    <p>{loadError||"正在读取订阅配置…"}</p>
-    {loadError&&<Button variant="outline" onClick={()=>{setLoadError("");setRetry(retry+1)}}>重试</Button>}
-  </div>
+  useEffect(()=>{
+    if(view) setSubscriptionCount(view.library.subscriptions.length)
+  },[view])
+  useGlobalLoading(!view && !loadError, "正在读取订阅配置")
+  if(!view) {
+    if(loadError) return <PageLoadError message={loadError} onRetry={()=>{setLoadError("");setRetry(n=>n+1)}}/>
+    return null
+  }
   const {library:db,nodes,links,revision}=view
   const page=pages[section]
   const rows:Row[]=db[section]
