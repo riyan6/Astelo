@@ -64,15 +64,17 @@ go build -o bin/astelo-agent ./cmd/agent
 
 ### 本地前端连接已部署的管理端
 
-在仓库根目录把 `.env.development.example` 复制为 `.env.development.local`，把 `ASTELO_DEV_API_ORIGIN` 改成自己的管理端 HTTPS 地址（只写域名和可选端口，不加 `/api/v1`）。例如：
+在仓库根目录把 `.env.dev.example` 复制为 `.env.dev`，在里面写自己的管理端 HTTPS 地址（只写域名和可选端口，不加 `/api/v1`）：
 
 ```dotenv
-ASTELO_DEV_API_ORIGIN=https://panel.example.com
+BASE_URL=https://panel.example.com
 ```
 
-运行 `pnpm install --frozen-lockfile`、`pnpm dev`，打开终端显示的 `http://localhost:5173`（端口以实际输出为准），用原管理端账号重新登录。无需启动本地后端、修改公网 CORS 或更新 Agent。此模式直接读写所选管理端的数据；订阅链接仍指向公网。仅绑定 localhost，不要用 `--host` 对外开放。
+运行 `pnpm install --frozen-lockfile`、`pnpm dev`，打开终端显示的 `http://localhost:5173`（端口以实际输出为准），用原管理端账号重新登录。浏览器只向 localhost 的 `/api/v1/` 发管理请求，由 Vite 转发到 `BASE_URL`；不需要启动本地后端、修改公网 CORS 或更新 Agent。**本地页面的修改会写入所选管理端**，复制的订阅链接仍指向公网。不要用 `--host` 对外开放。
 
-修改环境文件后重启开发服务。未设置该变量时保留原有同源行为；生产构建和 `pnpm preview` 均不使用该变量。实际的 `.env.development.local` 已被 Git 忽略，无需提交。
+`.env.dev` 已被 Git 忽略，改完后重启 `pnpm dev`。留空 `BASE_URL` 即关闭远端代理；此字段只用作本地开发代理的目标，不改变前端资源路径。生产构建和 `pnpm preview` 不读取该文件。
+
+已有的 `.env.development.local`（`ASTELO_DEV_API_ORIGIN`）仍可用；存在 `.env.dev` 时只以新文件为准。
 
 ## 开发资料
 

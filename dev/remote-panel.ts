@@ -9,7 +9,7 @@ export function panelOrigin(raw: string | undefined): string {
     const url = new URL(value)
     if (/^https:\/\/[^/\\?#]+\/?$/.test(value) && !url.username && !url.password) return url.origin
   } catch { /* fall through to the configuration hint */ }
-  throw Error("ASTELO_DEV_API_ORIGIN 必须是 HTTPS 源站地址，不带账号、路径、查询或片段")
+  throw Error("管理端地址（.env.dev 的 BASE_URL）必须是 HTTPS 源站地址，不带账号、路径、查询或片段")
 }
 
 const subscription = /^\/clash\/[A-Za-z0-9_-]{43}\.(yaml|txt)$/
