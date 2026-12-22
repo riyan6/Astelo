@@ -265,7 +265,10 @@ export default function SubscriptionsPage({section}:{section:Section}) {
         if(mode==="rotate") setView(current=>current?{...current,links:{...current.links,[sub.id]:true}}:current)
         const target=mode==="v2rayn"?link.v2raynPath:link.path
         if(!target) throw Error("未获取到订阅链接，请检查管理端版本")
-        return new URL(target,window.location.origin).href
+        // 下载留在同源以保留文件名；复制的订阅则必须让外部客户端也能访问。
+        const origin = mode === "download" ? window.location.origin :
+          import.meta.env.ASTELO_PUBLIC_LINK_ORIGIN || window.location.origin
+        return new URL(target,origin).href
       })
       if(mode==="download") {
         const a=document.createElement("a")

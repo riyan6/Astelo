@@ -30,6 +30,7 @@ dist-ssr
 /agent
 .env
 .env.*
+!.env.development.example
 *.db
 *.db-*
 *.sqlite*
