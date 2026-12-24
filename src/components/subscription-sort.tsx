@@ -48,6 +48,17 @@ export function OrderedTableRow({id,index,disabled,label,children}:{
   </TableRow>
 }
 
+// Resource tables use a compact handle without reintroducing a serial-number column.
+export function SortableGridRow({id,disabled,label,children}:{
+  id:string; disabled:boolean; label:string; children:ReactNode
+}) {
+  const {setNodeRef,style,handle}=useGrip(id,label,disabled)
+  return <TableRow ref={setNodeRef} style={style} className="bg-card">
+    <TableCell className="w-10 px-1">{handle}</TableCell>
+    {children}
+  </TableRow>
+}
+
 function OrderedChoice({item,remove}:{item:Choice;remove?:()=>void}) {
   const {setNodeRef,style,handle}=useGrip(item.id,item.name)
   return <li ref={setNodeRef} style={style} className="flex min-h-10 items-center gap-2 bg-card px-2 py-1 text-sm">

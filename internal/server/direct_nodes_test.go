@@ -118,7 +118,10 @@ func TestDirectNodeSubscriptionsHTTP(t *testing.T) {
 		if bytes.Contains(raw, []byte(ss.Password)) || bytes.Contains(raw, []byte(vl.UUID)) {
 			t.Fatal("node list revealed a credential")
 		}
-		var view struct{ Nodes []directNode }
+		var view struct {
+			Nodes     []directNode
+			GridOrder []string
+		}
 		decode(raw, &view)
 		return view.Nodes
 	}
@@ -244,7 +247,7 @@ func TestDirectNodeMigrationFromV8(t *testing.T) {
 		x.saveClash(encode(clashEdit{Library: c}))
 		x.scan("select payload from clash_config", nil, &before)
 		x.scan("select nonce,token_hash from clash_links where subscription_id='s'", nil, &nonce, &token)
-		x.exec("alter table agents drop column udp_capable; alter table rules drop column udp; drop table direct_nodes; pragma user_version=8")
+		x.exec("alter table lines drop column grid_position; alter table exits drop column grid_position; alter table rules drop column grid_position; alter table agents drop column udp_capable; alter table rules drop column udp; drop table direct_nodes; pragma user_version=8")
 	})
 	if e := s.DB.Close(); e != nil {
 		t.Fatal(e)

@@ -174,13 +174,44 @@ func (t tx) changeProfile(method, id string, raw []byte) string {
 		require(a.ID == p.Exit, "不可更改协议所属落地")
 	}
 	p.validate(old)
-	if used && (a.Host != p.Host || a.Port != p.Port || t.matchKey(old) != t.matchKey(p) || old.PublicKey != p.PublicKey) {
-		fail(409, "PROFILE_IN_USE", "该协议正在使用。请新增配置并调整转发候选，避免中断已有连接")
+	endpointChanged := a.Host != p.Host || a.Port != p.Port
+	keyChanged := method == "PUT" && t.matchKey(old) != t.matchKey(p)
+	if method == "PUT" && (endpointChanged || keyChanged || old.PublicKey != p.PublicKey) {
+		// 候选不等于生效目标。只阻止已启用的当前协议或尚未确认撤下的旧监听。
+		if t.scan(`select 1 from rule_profiles rp join rules r on r.id=rp.rule_id
+ where rp.profile_id=? and rp.position=0 and r.enabled`, []any{id}, new(int)) {
+			fail(409, "PROFILE_IN_USE", "该协议是已启用转发的当前落地，请先切换到其他落地")
+		}
+		t.reserved(func(_, _ string, r protocol.Route) bool { return r.UID == id })
+		if keyChanged && used {
+			// 同一候选组仍必须使用相同的认证配置；地址和端口不参与匹配。
+			var peers []string
+			t.each(`select distinct other.profile_id from rule_profiles selected
+ join rule_profiles other on other.rule_id=selected.rule_id
+ where selected.profile_id=? and other.profile_id<>?`, []any{id, id}, func(row *sql.Rows) {
+				var peer string
+				check(row.Scan(&peer))
+				peers = append(peers, peer)
+			})
+			for _, peer := range peers {
+				_, other := t.readProfile(peer)
+				if t.matchKey(other) != t.matchKey(p) {
+					fail(422, "PROFILE_MISMATCH", "候选协议类型或认证配置不一致")
+				}
+			}
+		}
 	}
-	if a.Host != p.Host || a.Port != p.Port {
+	if endpointChanged {
 		a.Host, a.Port, a.LocalLine = p.Host, p.Port, ""
 		a.Rev++
 		t.signTarget(&a, true)
+		// 编辑候选也必须保持本机落地只用于所属线路。未激活的候选无需 Agent 在线。
+		if used && a.LocalLine != "" && t.scan(`select 1 from rule_profiles rp
+ join rules r on r.id=rp.rule_id join lines l on l.id=r.line_id
+ where rp.profile_id=? and (l.uid<>? or l.host<>? or r.port=?)`,
+			[]any{id, a.LocalLine, a.Host, a.Port}, new(int)) {
+			fail(422, "VALIDATION_FAILED", "本机协议线路不匹配或监听端口冲突")
+		}
 	}
 	payload := t.profileCipher().Seal(nil, nil, encode(p), a.Message())
 	t.exec(`insert into exit_profiles(id,exit_id,host,port,endpoint_rev,local_line_uid,signature,payload) values(?,?,?,?,?,nullif(?,''),?,?)

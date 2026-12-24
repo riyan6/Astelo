@@ -23,7 +23,8 @@
 
 ## 升级现有部署
 
-- **同端口 TCP + UDP（当前源码）**：旧规则不会自动开启 UDP。主控和对应 Agent 均升级后，在 **转发管理 → 编辑 → 转发传输** 选择「TCP + UDP（同端口）」。[网络要求和回退顺序](docs/deployment.md#udp-forward)。
+- **beta.18 → beta.19**：升级管理端并刷新页面，数据库从 9 自动迁移至 11（先备份数据库和原签名密钥）。修正备用落地协议不能编辑的问题；线路、落地、转发和节点管理支持持久拖动排序，转发顺序同步首页拓扑。TCP-only 原 Agent 无需升级，旧订阅链接不变。
+- **同端口 TCP + UDP（beta.19）**：旧规则不会自动开启 UDP。主控和对应 Agent 均升级后，在 **转发管理 → 编辑 → 转发传输** 选择「TCP + UDP（同端口）」。[网络要求和回退顺序](docs/deployment.md#udp-forward)。
 - **beta.17 → beta.18**：只升级管理端并刷新页面。新增全局一体化加载遮罩，精简延迟分析、转发管理、线路/落地表单及拓扑视图，支持新增线路自动生成编号。数据库保持版本 9，无需更新 Agent。
 - **beta.16 → beta.17**：只升级管理端并刷新页面。新增独立节点及规则直接选节点，旧订阅 URL 不变，无需更新 Agent。
 - **beta.15 → beta.16**：只升级管理端并刷新页面。订阅管理的「更多」提供 Clash 和 v2rayN 链接，原 Clash URL 与节点范围不变；落地管理可按条导出协议链接。
@@ -41,7 +42,7 @@
 Linux + systemd（管理端需 247+），以下命令仅用于首次安装管理机。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。管理服务使用 systemd 提供的密钥签名，请保留原始密钥并保护好管理机和管理员账号。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.18/install.sh -o /root/install.sh && bash /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.19/install.sh -o /root/install.sh && bash /root/install.sh
 ```
 
 1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
@@ -62,7 +63,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.18` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.19` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
 
 ### 本地前端连接已部署的管理端
 

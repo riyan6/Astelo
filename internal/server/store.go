@@ -123,7 +123,13 @@ func Open(file string) (*Server, error) {
 		case 9:
 			t.exec(migrations.UDPForward)
 			fallthrough
+		case 10:
+			t.exec(migrations.GridOrder)
+			fallthrough
 		case migrations.Version:
+			for _, table := range []string{"lines", "exits", "rules", "direct_nodes"} {
+				t.exec("select grid_position from " + table + " limit 0")
+			}
 			t.exec("select udp from rules limit 0")
 			t.exec("select udp_capable from agents limit 0")
 			t.exec("select id,revision,payload from direct_nodes limit 0")

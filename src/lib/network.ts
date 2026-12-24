@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react"
 import { z } from "zod"
+import type { GridKind, GridOrders } from "./grid-order"
 import { ruleTargets, targets, type SavedProfile, type Target } from "./profile-targets"
 export { proxyProtocol, proxyProtocolLabel, proxyProtocols, sameProtocol } from "./proxy-protocol"
 
@@ -145,6 +146,7 @@ type Network = {
   exits: ExitNode[]
   rules: ForwardRule[]
   lineStates: LineState[]
+  gridOrder?: GridOrders
 }
 type View = Network & {
   email: string
@@ -165,6 +167,7 @@ const empty: View = {
   exits: [],
   rules: [],
   lineStates: [],
+  gridOrder: {},
   email: "",
   loaded: false,
   storageError: "",
@@ -392,6 +395,30 @@ export async function write(path: string, method: string, body: unknown, revisio
     if (generation === session) update({ busy: false })
   }
 }
+export async function saveGridOrder(kind: GridKind, change: {previous:string[];ids:string[]}) {
+  return api<{order:string[];revision:number}>("resource-order/"+kind,"PUT",change)
+}
+
+export async function reorderGrid(kind: Exclude<GridKind,"proxy-nodes">, change: {previous:string[];ids:string[]}) {
+  if (view.busy) return
+  const generation = session
+  update({ busy:true })
+  try {
+    const result = await saveGridOrder(kind,change)
+    if (generation===session) {
+      update({gridOrder:{...view.gridOrder,[kind]:result.order}})
+      await reload()
+    }
+  } catch (error) {
+    if (generation===session) {
+      toast.error(error instanceof Error ? error.message : "顺序保存失败")
+      await reload()
+    }
+  } finally {
+    if (generation===session) update({busy:false})
+  }
+}
+
 export function useNetwork() {
   const n = useSyncExternalStore(subscribe, () => view)
   return {

@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.18` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.19` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -36,7 +36,7 @@ Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理�
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.18/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.19/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -84,7 +84,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.18
+  tag=v0.1.0-beta.19
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -104,7 +104,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.18-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.19-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -281,7 +281,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 <a id="upgrade-agent"></a>
 ### 已有入口：仅更换 Agent
 
-需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.17 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
+需要更新的每台入口机各执行一次。适用于默认路径、原版 systemd 单元（允许原版 low-port.conf）或 beta.9 至 beta.18 原版 Alpine OpenRC 服务，且 Agent 正在运行、已同步并应用配置。**重启期间暂停接收新连接，已有连接最多等待 30 秒后断开**。请选择维护窗口；无需重新签发、重装或删除状态。beta.6 管理端可接收新版 Agent 的采样，较旧面板复制的首次安装命令下载与该面板同版本的 Agent。
 
 也可以在已升级的管理端选择**线路管理 → 更多 → 复制 Agent 部署命令**，到原入口粘贴执行，保留绑定。下方命令是独立的版本升级方式，二选一即可。
 
@@ -292,7 +292,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.18
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.19
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -323,7 +323,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.18
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.19
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
@@ -331,9 +331,9 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 )
 ```
 
-脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线检查 SQLite 并在需要时迁移到版本 9，保留既有线路、映射和规则；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。beta.16 及更早版本不能直接打开版本 9 的数据库；如需回退，使用同一份升级前数据库备份和原签名密钥。beta.14 的订阅新增了成员和排序字段，若回退到 beta.13，请恢复升级前的配套备份。
+脚本按架构下载、校验发布包，在 `/opt/astelo/.upgrade.*/backup` 保留旧程序、页面、配置、服务单元、停服后的 SQLite 主库及存在的 WAL。请妥善保管备份。脚本会更新管理端程序、静态页面和 systemd 单元，停用并移除原版 beta.3 的独立签名单元（如有）。会离线检查 SQLite 并在需要时迁移到版本 11（beta.17/18 原库版本 9），保留既有线路、映射、规则、Agent 身份与订阅；不改配置、密钥、反代或入口。若迁移、启动或验证失败，会停服隔离故障库及日志至 /var/lib/astelo/.failed.*，尝试恢复停服备份的原库和 WAL、程序、页面、单元及原签名服务状态。维护期间不要进行其他写操作。新版启动后若数据库与迁移完成时不同（包括 Agent 回报），或无法核对，则停服保留新库，拒绝自动降级，需先核对新写入。beta.18 及更早版本不能直接打开版本 11 的数据库；如需回退，使用同一份升级前数据库备份和原签名密钥，并先停用 UDP、确认入口应用兼容配置。beta.14 的订阅新增了成员和排序字段，若回退到 beta.13，请恢复升级前的配套备份。
 
-beta.17 用户只需更新管理端并刷新页面，数据库保持版本 9，无需更新入口 Agent 或变更订阅链接。beta.15 或 beta.16 用户只需更新管理端并刷新页面。原 Clash 和 v2rayN 链接及原节点范围不变，不用更新入口 Agent。若已有反代只放行了 .yaml，需同时允许 /clash/ 下的 .txt。
+beta.17/18 用户如只需要候选协议编辑和资源排序，更新管理端并刷新页面即可；数据库迁移至 11，TCP-only 入口无需更新 Agent 或变更订阅链接。启用 UDP 时另外升级对应 Agent。beta.15 或 beta.16 用户只需更新管理端并刷新页面。原 Clash 和 v2rayN 链接及原节点范围不变，不用更新入口 Agent。若已有反代只放行了 .yaml，需同时允许 /clash/ 下的 .txt。
 
 beta.14 用户只需更新管理端并强制刷新页面。不需要更新 Agent 或重新配置转发。
 
@@ -342,6 +342,12 @@ beta.13 用户只需更新管理端，刷新面板和客户端订阅即可，不
 beta.12 用户只需更新管理端；原入口 Agent 仍使用同样的同步格式。新版本在目录中补测已启用规则的实际落地协议端口，首次读数等下一轮采样，也可在延迟页点刷新。
 
 升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。原入口不会因管理端升级而更新同步间隔。需要低端口时见第 4 节。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
+
+### 编辑备用协议与资源排序
+
+- 在「落地管理 → 协议」直接编辑未生效的备用协议地址和端口，无需先从所有候选列表移除。若它正作为启用转发的当前目标，先切换到其他落地并等待应用确认，再编辑原协议；同一候选组的认证配置仍须一致。
+- 线路管理、落地管理、转发管理和节点管理的表格左侧可拖动排序，或按空格、方向键操作。排序实时保存，刷新或重新登录后仍保留。筛选时只调整命中行的相对顺序，未显示行保持位置。转发管理的新顺序同步首页拓扑。
+- 展示顺序不改变 Agent 监听、当前落地、候选优先级、策略组或订阅输出。新增资源追加在列表末尾。
 
 ### Clash 订阅
 
@@ -376,9 +382,9 @@ runuser -u astelo -- sqlite3 "$BACKUP" 'PRAGMA integrity_check; PRAGMA foreign_k
 <a id="udp-forward"></a>
 ### 同端口 TCP + UDP 转发
 
-- 默认仅 TCP。需要 UDP 的线路先升级主控，再用该线路「更多」里的原机部署/升级命令升级 Agent。已有绑定和其他线路无需重建。主控升级会把数据库从版本 9 迁移到 10，请保留升级前完整备份；Agent 升级会短暂中断其现有连接。
+- 默认仅 TCP。需要 UDP 的线路先升级主控，再用该线路「更多」里的原机部署/升级命令升级 Agent。已有绑定和其他线路无需重建。主控升级会把数据库从版本 9 迁移到 11，请保留升级前完整备份；Agent 升级会短暂中断其现有连接。
 - 在「转发管理 → 编辑 → 转发传输」选择「TCP + UDP（同端口）」。例：监听 443，落地端口 8443，则 TCP/443 → TCP/8443，UDP/443 → UDP/8443。无需建第二条规则、部署第二个 Agent 或改用不同端口。
 - 云防火墙、主机防火墙以及 IEPL/NAT 入口映射都要放行同一端口的 UDP，落地端的服务也要实际支持该端口的 UDP。面板不会自动更改防火墙。Vless REALITY Vision 使用 TCP 承载的流量仍按 TCP 转发，本选项不会替落地开启原生 UDP。延迟读数仍是 TCP 建连耗时，不证明 UDP 可达。
 - UDP 按监听端口和客户端源地址/端口分别关联固定落地，保持数据报边界。双向均空闲 2 分钟后回收；UDP 与 TCP 各有独立的全局及单端口配额，默认各为 1024 / 512。切换到不同目标会关闭该规则原有 UDP 关联，新包直接去新目标；其他端口不重建。只关闭 UDP 不断开 TCP。
 - 首次面板安装会在兑换绑定前预检所有已启用规则的 UDP 端口；仅 TCP 的规则不检查 UDP。UDP 端口已被其他程序占用时，运行中拒绝整版变更、继续使用原配置；释放端口后在面板重试。带已保存配置冷启动时，仍启动可用的 TCP 和其他端口，显示降级；UDP 端口释放后会重试。
-- TCP-only 线路可保留旧 Agent。混合版本期间，旧 Agent 不接收含 UDP 的整版快照：先升级其 Agent 或把该线路的所有规则改回「仅 TCP」。主动回退 Agent 前，先关闭其线路所有 UDP 并等面板显示已应用，让磁盘上最后快照恢复为旧格式。不要将旧版主控直接指向版本 10 数据库，须按升级脚本恢复相应的升级前备份。
+- TCP-only 线路可保留旧 Agent。混合版本期间，旧 Agent 不接收含 UDP 的整版快照：先升级其 Agent 或把该线路的所有规则改回「仅 TCP」。主动回退 Agent 前，先关闭其线路所有 UDP 并等面板显示已应用，让磁盘上最后快照恢复为旧格式。不要将旧版主控直接指向版本 11 数据库，须按升级脚本恢复相应的升级前备份。

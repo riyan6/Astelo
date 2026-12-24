@@ -32,4 +32,7 @@ var DirectNodes string
 //go:embed 010_udp_forward.sql
 var UDPForward string
 
-const Version = 10
+//go:embed 011_grid_order.sql
+var GridOrder string
+
+const Version = 11

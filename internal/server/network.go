@@ -177,7 +177,7 @@ func (t tx) network() M {
 		}
 		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "udpCapable": udpCapable, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
 	}
-	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
+	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states, "gridOrder": M{"lines": t.gridOrder("lines", false), "exits": t.gridOrder("exits", false), "rules": t.gridOrder("rules", false)}}
 }
 func (t tx) operation(id string) M {
 	var rev int64

@@ -5,6 +5,9 @@ import { PencilIcon, PlusIcon, PowerIcon, SearchIcon, Trash2Icon } from "lucide-
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
+import { SortScope, SortableGridRow } from "@/components/subscription-sort"
+import { moveGridRows, orderGrid } from "@/lib/grid-order"
+import { reorderGrid } from "@/lib/network"
 import { Button } from "@/components/ui/button"
 import {
   Drawer,
@@ -27,7 +30,7 @@ const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
 
 export function ForwardsPage() {
-  const { lines, lineStates, exits, rules, saveRule, deleteRule, enable, revision, busy } = useNetwork()
+  const { lines, lineStates, exits, rules, saveRule, deleteRule, enable, revision, busy, gridOrder } = useNetwork()
   const [params, setParams] = useSearchParams()
   const isMobile = useIsMobile()
   const lineFilter = params.get("line") ?? ""
@@ -156,7 +159,8 @@ export function ForwardsPage() {
     }
   }
 
-  const visible = rules.filter((rule) => {
+  const sortedRules = orderGrid(rules,gridOrder?.rules)
+  const visible = sortedRules.filter((rule) => {
     const line = lines.find((item) => item.id === rule.lineId)
     const exit = activeTarget(rule, exits) ?? exits.find((item) => item.id === rule.exitId)
     const term = search.trim().toLowerCase()
@@ -331,9 +335,12 @@ export function ForwardsPage() {
           </div>
         ) : (
           <div className="overflow-hidden rounded-b-xl border-t">
+            <SortScope ids={visible.map(rule=>rule.id)}
+              onMove={(from,to)=>void reorderGrid("rules",moveGridRows(sortedRules,visible,from,to))}>
             <Table className="text-[13px] tabular-nums [&_td]:py-1.5">
               <TableHeader className="bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
                 <TableRow>
+                  <TableHead className="w-10 px-1" aria-label="排序" />
                   <TableHead className="pl-4">转发名称</TableHead>
                   <TableHead>入口线路</TableHead>
                   <TableHead>入口地址</TableHead>
@@ -355,7 +362,7 @@ export function ForwardsPage() {
                   const entryAddress = line ? ingress(line, rule.port) : ""
                   const exitAddress = exit ? endpoint(exit.host, exit.port) : ""
                   return (
-                    <TableRow key={rule.id}>
+                    <SortableGridRow key={rule.id} id={rule.id} label={rule.name} disabled={busy || visible.length<2}>
                       <TableCell className="max-w-48 truncate pl-4 font-medium" title={rule.name}>{rule.name}</TableCell>
                       <TableCell className="max-w-40 truncate" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
                       <TableCell className="max-w-56 truncate" title={entryAddress || undefined}>{entryAddress || "—"}</TableCell>
@@ -366,11 +373,12 @@ export function ForwardsPage() {
                       <TableCell>{rule.udp ? "TCP + UDP" : "TCP"}{awaitingUpgrade && <span className="ml-1 text-xs text-muted-foreground">（待升级 Agent）</span>}</TableCell>
                       <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
                       <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
-                    </TableRow>
+                    </SortableGridRow>
                   )
                 })}
               </TableBody>
             </Table>
+            </SortScope>
           </div>
         )}
       </section>

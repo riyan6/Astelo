@@ -18,6 +18,7 @@ import { agentError, endpoint, ingress, ingressParts, proxyProtocolLabel, useNet
 import { toast } from "sonner"
 
 import { NodeFlag } from "@/components/node-flag"
+import { orderGrid } from "@/lib/grid-order"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { latency, latencyText, useSampleTime, useTrend } from "@/lib/latency"
@@ -170,6 +171,7 @@ export function DashboardPage() {
     lineStates,
     busy,
     storageError,
+    gridOrder,
   } = useNetwork()
   const [selectedRev, setSelectedRev] = useState(0)
   const options = profileTargets(nodes)
@@ -258,6 +260,11 @@ export function DashboardPage() {
       })
     return (routes.length ? routes : [null]).map((rule) => ({ line, rule }))
   })
+  // 自定义转发顺序同步拓扑源卡，空入口置后；未设置时保留原来的分组顺序。
+  if (gridOrder?.rules?.length) {
+    const rank = new Map(orderGrid(rules,gridOrder.rules).map((rule,i)=>[rule.id,i]))
+    sources.sort((a,b)=>(rank.get(a.rule?.id ?? "") ?? rules.length)-(rank.get(b.rule?.id ?? "") ?? rules.length))
+  }
   const pending = sources.map(({ rule }) => !!rule?.pending)
   const dormant = sources.map(({ rule }) => !!rule?.dormant)
   const targets = sources.map(({ rule }) => exits.findIndex((exit) => exit.profileId === rule?.exit.profileId))

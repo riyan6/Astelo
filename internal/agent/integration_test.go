@@ -92,8 +92,10 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	}
 	port := func(l *net.TCPListener) int { return l.Addr().(*net.TCPAddr).Port }
 	profiles := map[string]string{}
+	portsByExit := map[string]int{}
 	for _, id := range []string{"A", "B", "C"} {
 		l := listen()
+		portsByExit[id] = port(l)
 		if !fixed {
 			// The landing serves both real kernel protocols at the same numeric endpoint.
 			u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port(l)})
@@ -130,7 +132,12 @@ func testEndToEnd(t *testing.T, fixed bool) {
 			group = "other"
 		}
 		call("POST", "exits", server.M{"id": id, "host": id + ".example", "name": id, "protocol": "TCP", "ipType": "VLESS", "region": "日本", "port": port(l), "compatGroup": group}, 200)
-		out := call("POST", "profiles", server.M{"exitId": id, "protocol": "Shadowsocks", "method": "aes-256-gcm", "password": group, "host": id + ".example", "port": port(l)}, 200)
+		host, targetPort := id+".example", port(l)
+		if id == "B" {
+			// 模拟复制协议后忘记更改另一落地的真实地址。
+			host, targetPort = "A.example", portsByExit["A"]
+		}
+		out := call("POST", "profiles", server.M{"exitId": id, "protocol": "Shadowsocks", "method": "aes-256-gcm", "password": group, "host": host, "port": targetPort}, 200)
 		profiles[id] = out["ids"].([]any)[0].(string)
 	}
 	call("GET", "network", nil, 200)
@@ -255,6 +262,17 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	c2 := dial(q)
 	echo(c1, "A")
 	echo(c2, "A")
+	// 两条规则仍引用 B 作为候选；直接修正其地址不应下发快照或切断 A。
+	before := call("GET", "network", nil, 200)["lineStates"].([]any)[0].(map[string]any)
+	edit := server.M{"exitId": "B", "protocol": "Shadowsocks", "method": "aes-256-gcm", "host": "B.example", "port": portsByExit["B"]}
+	call("PUT", "profiles/"+profiles["B"], edit, 200)
+	after := call("GET", "network", nil, 200)["lineStates"].([]any)[0].(map[string]any)
+	if before["desiredRev"] != after["desiredRev"] || after["sync"] != "applied" {
+		t.Fatal("editing an inactive candidate changed active listeners")
+	}
+	echo(c1, "A")
+	echo(c2, "A")
+	udpEcho("A")
 	call("POST", "rules/0/switch", server.M{"profileId": profiles["C"], "exitId": "C"}, 422)
 	call("POST", "rules/0/switch", server.M{"profileId": profiles["B"], "exitId": "B"}, 202)
 	wait()

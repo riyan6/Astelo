@@ -5,6 +5,9 @@ import { toast } from "sonner"
 import { LineRules } from "@/components/line-rules"
 import { AgentMenu } from "@/components/install-agent"
 import { NodeFlag } from "@/components/node-flag"
+import { SortScope, SortableGridRow } from "@/components/subscription-sort"
+import { moveGridRows, orderGrid } from "@/lib/grid-order"
+import { reorderGrid } from "@/lib/network"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Label } from "@/components/ui/label"
@@ -144,12 +147,14 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     importExits,
     revision,
     busy,
+    gridOrder,
   } = useNetwork()
   const [rev, setRev] = useState(revision)
   const mobile = useIsMobile()
   const isLine = kind === "line"
   const title = isLine ? "线路" : "落地"
-  const items: Node[] = isLine ? lines : exits
+  const gridKind = isLine ? "lines" : "exits"
+  const items = orderGrid<Node>(isLine ? lines : exits,gridOrder?.[gridKind])
   const [profileId, setProfileId] = useState("")
   const profileExit = !isLine && exits.find(x => x.id === profileId)
   const [query, setQuery] = useState("")
@@ -388,9 +393,12 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
             ))}
           </select>
         </div>
+        <SortScope ids={filtered.map(item=>item.id)}
+          onMove={(from,to)=>void reorderGrid(gridKind,moveGridRows(items,filtered,from,to))}>
         <Table className="text-[13px] tabular-nums [&_td]:py-1.5">
           <TableHeader className="border-t bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
             <TableRow>
+              <TableHead className="w-10 px-1" aria-label="排序" />
               {isLine && <TableHead className="pl-4">状态</TableHead>}
               <TableHead className={isLine ? "" : "pl-4"}>名称</TableHead>
               {isLine && <TableHead>规则</TableHead>}
@@ -423,7 +431,7 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
               const entries = mappings(line)
               const directPorts = refs.map((r) => r.port).sort((a,b) => a-b).join(", ")
               return (
-                <TableRow key={item.id}>
+                <SortableGridRow key={item.id} id={item.id} label={item.name} disabled={busy || filtered.length<2}>
                   {line && (
                     <TableCell className="pl-4">
                       <span className="inline-flex items-center gap-1.5 text-xs" title={state?.retirementPending ? "待确认原入口下线" : statusLabel}>
@@ -478,11 +486,12 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
                       )}
                     </div>
                   </TableCell>
-                </TableRow>
+                </SortableGridRow>
               )
             })}
           </TableBody>
         </Table>
+        </SortScope>
         {profileExit && <ExitProfiles key={profileExit.id} node={profileExit} onClose={() => setProfileId("")} />}
         {rulesLine && <LineRules key={rulesLine.id} line={rulesLine} onClose={() => setRulesId("")} />}
         {!filtered.length && (

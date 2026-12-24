@@ -158,3 +158,101 @@ func TestProfileUpgradeAndSwitch(t *testing.T) {
 		}
 	})
 }
+
+// 已选候选不是当前运行目标。既可修正地址，也不能破坏仍引用它的规则/未撤下监听。
+func TestInactiveCandidateProfileEdit(t *testing.T) {
+	s := database(t)
+	uid, binding := seed(t, s)
+	var a, b string
+	var fixed profile
+	var report = protocol.Report{Binding: binding, Seq: 1, Runtime: "unknown", Version: "v0.1.0-beta.18"}
+	var original protocol.Reply
+	p := profile{Protocol: "Vless", UUID: "ff000000-0000-4000-8000-000000000000",
+		PublicKey: base64.RawURLEncoding.EncodeToString(make([]byte, 32)), SNI: "site.example",
+		ShortID: "aabb", Host: "a.example", Port: 443, Exit: "A"}
+	edit := func(code string, body profile) {
+		t.Helper()
+		verify(t, s, code, func(x tx) { x.mutate("PUT", "profiles/"+b, encode(body)) })
+	}
+	verify(t, s, "", func(x tx) {
+		a = x.mutate("POST", "profiles", encode(p))["ids"].([]string)[0]
+		p.Exit = "B" // B's resource has its own correct host. Its copied protocol does not.
+		b = x.mutate("POST", "profiles", encode(p))["ids"].([]string)[0]
+		x.addLine(Line{Asset: Asset{ID: "Elsewhere", Name: "另一条入口", Host: "elsewhere.example", Region: "日本"}})
+		x.mutate("POST", "rules", encode(M{"id": "R", "lineId": "L", "port": 10001, "exitId": "A", "enabled": true, "profileId": a, "profileIds": []string{a, b}}))
+		// B is also the selected target of a disabled rule; this is not an active forwarding listener.
+		x.mutate("POST", "rules", encode(M{"id": "D", "lineId": "L", "port": 10002, "exitId": "B", "enabled": false, "profileId": b, "profileIds": []string{b}}))
+		original = x.sync(uid, binding, encode(report), true)
+		report.Seq++
+		report.Runtime = "ready"
+		report.Applied = &protocol.Version{Rev: original.Desired, Hash: original.Hash}
+		x.sync(uid, binding, encode(report), true)
+	})
+	fixed = p
+	fixed.Host, fixed.Port = "b.example", 8443
+	edit("", fixed)
+	verify(t, s, "", func(x tx) {
+		target, metadata := x.readProfile(b)
+		if target.Host != "b.example" || target.Port != 8443 || target.Rev != 2 || !target.Approved(s.signingKey.Public().(ed25519.PublicKey)) || metadata.UUID != p.UUID {
+			t.Fatal("edited inactive endpoint not signed/revisioned correctly")
+		}
+		raw, hash := x.snapshot(uid, original.Desired)
+		var desired int64
+		x.scan("select desired_rev from lines where uid=?", []any{uid}, &desired)
+		if desired != original.Desired || hash != original.Hash || !bytes.Equal(raw, original.Snapshot) {
+			t.Fatal("editing a candidate changed active routes")
+		}
+		rules := x.backup().Rules
+		if rules[0].ProfileID != a || len(rules[0].ProfileIDs) != 2 || rules[0].ProfileIDs[1] != b || rules[1].ProfileID != b {
+			t.Fatal("candidate order or disabled rule changed")
+		}
+	})
+	// Unrelated changes must not silently make this candidate unusable in any referring rule.
+	bad := fixed
+	bad.ShortID = "abcd"
+	edit("PROFILE_MISMATCH", bad)
+	bad = fixed
+	bad.Host = "elsewhere.example"
+	edit("VALIDATION_FAILED", bad)
+	bad = fixed
+	bad.Host, bad.Port = "entry.example", 10001
+	edit("LISTENER_CONFLICT", bad)
+	verify(t, s, "", func(x tx) {
+		got, _ := x.readProfile(b)
+		if got.Host != fixed.Host || got.Port != fixed.Port || got.Rev != 2 {
+			t.Fatal("rejected edits mutated the endpoint")
+		}
+		x.mutate("POST", "rules/R/switch", encode(M{"exitId": "B", "profileId": b, "mode": "force"}))
+		report.Seq++
+		reply := x.sync(uid, binding, encode(report), true)
+		route := routesOf(reply.Snapshot)[0]
+		if route.UID != b || route.Host != fixed.Host || route.Port != fixed.Port || route.Rev != 2 || route.Epoch != 1 || !route.Approved(s.signingKey.Public().(ed25519.PublicKey)) {
+			t.Fatal("switch did not publish corrected candidate")
+		}
+		report.Seq++
+		report.Applied = &protocol.Version{Rev: reply.Desired, Hash: reply.Hash}
+		x.sync(uid, binding, encode(report), true)
+	})
+	another := fixed
+	another.Port++
+	edit("PROFILE_IN_USE", another)
+	verify(t, s, "", func(x tx) {
+		x.mutate("POST", "rules/R/switch", encode(M{"exitId": "A", "profileId": a, "mode": "force"}))
+	})
+	// Desired state is already A; Agent has not yet confirmed that B has stopped serving.
+	edit("DRAIN_REQUIRED", another)
+	verify(t, s, "", func(x tx) {
+		report.Seq++
+		reply := x.sync(uid, binding, encode(report), true)
+		report.Seq++
+		report.Applied = &protocol.Version{Rev: reply.Desired, Hash: reply.Hash}
+		x.sync(uid, binding, encode(report), true)
+	})
+	edit("", another)
+	verify(t, s, "", func(x tx) {
+		got, _ := x.readProfile(b)
+		if got.Port != another.Port || got.Rev != 3 {
+			t.Fatal("candidate edit should succeed after old listener is acknowledged withdrawn")
+		}
+	})
+}

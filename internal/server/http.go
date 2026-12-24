@@ -132,6 +132,8 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				body = t.restore(b, true)
 			default:
 				switch {
+				case r.Method == "PUT" && strings.HasPrefix(path, "resource-order/"):
+					body = t.saveGridOrder(strings.TrimPrefix(path, "resource-order/"), b)
 				case (r.Method == "PUT" || r.Method == "DELETE") && strings.HasPrefix(path, "proxy-nodes/"):
 					body = t.changeDirectNode(r.Method, strings.TrimPrefix(path, "proxy-nodes/"), r.Header.Get("If-Match"), b)
 				case strings.HasPrefix(path, "clash/links/"):

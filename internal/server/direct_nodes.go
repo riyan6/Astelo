@@ -51,7 +51,7 @@ func (t tx) directNodeView() M {
 	for i := range nodes {
 		nodes[i].Password, nodes[i].UUID = "", ""
 	}
-	return M{"nodes": nodes}
+	return M{"nodes": nodes, "gridOrder": t.gridOrder("proxy-nodes", false)}
 }
 
 func (t tx) ensureNodeNotReferenced(id string) {
@@ -115,7 +115,7 @@ func (t tx) changeDirectNode(method, id, match string, b []byte) M {
 	}
 	n.Revision++
 	payload := t.profileCipher().Seal(nil, nil, encode(p), n.aad())
-	t.exec("insert into direct_nodes values(?,?,?) on conflict(id) do update set revision=excluded.revision,payload=excluded.payload",
+	t.exec("insert into direct_nodes(id,revision,payload) values(?,?,?) on conflict(id) do update set revision=excluded.revision,payload=excluded.payload",
 		n.ID, n.Revision, payload)
 	t.audit("保存独立节点", p.Name, "")
 	return t.directNodeView()

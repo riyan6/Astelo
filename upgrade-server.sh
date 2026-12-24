@@ -2,7 +2,7 @@
 # Default systemd Server only. Run manually as root during a maintenance window.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.18
+tag=v0.1.0-beta.19
 base=/opt/astelo
 config=/etc/astelo/server.json
 db=/var/lib/astelo/server.db

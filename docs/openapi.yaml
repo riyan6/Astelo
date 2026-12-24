@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.18
+  version: 0.1.0-beta.19
 servers:
 - url: "/api/v1"
 security:
@@ -87,6 +87,46 @@ paths:
             application/json:
               schema:
                 "$ref": "#/components/schemas/Network"
+  "/resource-order/{kind}":
+    put:
+      summary: 持久化资源表格展示顺序
+      description: 提交完整旧顺序和新顺序。仅展示排序，转发管理顺序同步首页拓扑；不修改转发目标、候选顺序或订阅。
+      parameters:
+      - name: kind
+        in: path
+        required: true
+        schema: {type: string, enum: [lines, exits, rules, proxy-nodes]}
+      - {"$ref": "#/components/parameters/DirectNodesCSRF"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [previous, ids]
+              properties:
+                previous: {type: array, items: {type: string}, uniqueItems: true}
+                ids: {type: array, items: {type: string}, uniqueItems: true}
+      responses:
+        '200':
+          description: 已保存（或无变化）
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  order: {type: array, items: {type: string}}
+                  revision: {type: integer}
+        '409':
+          description: 列表已变化，请刷新后重新排序
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/Error"}
+        default:
+          description: 请求失败
+          content:
+            application/json:
+              schema: {"$ref": "#/components/schemas/Error"}
   "/proxy-nodes":
     get:
       summary: 查看独立节点（不返回密码或 UUID）
@@ -587,6 +627,7 @@ paths:
   "/profiles/{id}":
     put:
       summary: 编辑落地协议
+      description: 未生效的候选可修改地址和端口，当前启用目标或尚未确认撤下的目标不可直接变更；同组认证配置必须一致。
       responses:
         default:
           description: 请求失败
@@ -1406,6 +1447,10 @@ components:
         nodes:
           type: array
           items: {"$ref": "#/components/schemas/DirectNode"}
+        gridOrder:
+          type: array
+          description: 已显式排序的节点 ID，未排序的节点按插入顺序追加
+          items: {type: string}
     DirectNode:
       type: object
       description: 不属于线路或落地。Shadowsocks 需要 method、password；Vless 固定 TCP REALITY Vision，需要 uuid、sni、publicKey。编辑同协议时留空沿用原凭据。
@@ -1702,6 +1747,13 @@ components:
           type: array
           items:
             "$ref": "#/components/schemas/LineState"
+        gridOrder:
+          type: object
+          description: 用户显式设置的展示顺序；未列出的资源按原顺序追加
+          properties:
+            lines: {type: array, items: {type: string}}
+            exits: {type: array, items: {type: string}}
+            rules: {type: array, items: {type: string}}
     LineState:
       type: object
       properties:
