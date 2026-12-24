@@ -1,4 +1,9 @@
+- **修复升级阻塞**：beta.19 的升级脚本遗漏已发布的 beta.18，导致主控、systemd Agent 和 Alpine OpenRC Agent 无法正常升级。beta.20 自动读取当前程序的版本，并接受同一系列中较早的受支持版本。无需手工输入或维护旧版本号名单；新包 SHA-256、实际版本核对、备份及回滚机制保持不变。
+- **升级路径**：仍运行 beta.18 的用户可直接升级到 beta.20，数据库 9 → 11；已经升级 beta.19 的用户数据库保持 11。只使用 TCP 的入口无需升级 Agent；仅需在对应入口启用同端口 UDP 时升级 Agent，操作步骤见[升级指南](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.20/docs/deployment.md)。
+
+以下 beta.19 功能均保留：
+
 - **修复落地协议编辑**：仍在转发的候选列表、但不是当前生效目标的协议，可以直接更改服务地址和端口。无需从候选中逐个移除，现用转发和连接不受影响。正在使用的协议先切换落地并等待入口确认，再编辑；候选认证配置仍须一致。
 - **资源排序**：线路管理、落地管理、转发管理、节点管理支持拖动排序，刷新、重登或服务重启后仍保留。转发管理的顺序同步首页线路拓扑；不改变当前落地、候选优先级或订阅内容。
 - **TCP + UDP 同端口转发**：转发管理可选仅 TCP 或 TCP + UDP。同一入口端口可以同时监听 TCP 和 UDP，旧规则默认仅 TCP。启用 UDP 需要该入口的 Agent 升级并确认能力，其他 TCP-only 入口无需升级。强制切换只断开对应规则的旧连接与 UDP 关联；其他监听不受影响。
-- **已有部署**：从 beta.18 升级主控时，SQLite 会从版本 9 自动迁移到 11（此前源码的版本 10 也可升级）。先备份原数据库、配置和原签名密钥，使用[管理端升级脚本](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.19/docs/deployment.md#upgrade-server)，不需要重新安装、初始化或绑定 Agent。原账号、线路、规则和订阅链接保留。只有启用 UDP 的入口需要[Agent 升级](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.19/docs/deployment.md#upgrade-agent)；升级 Agent 会短暂影响该入口连接。如需回退 Agent，先关闭该线路所有 UDP 并等管理端确认已应用。旧版主控不能直接打开版本 11 数据库，须按升级指南恢复升级前配套备份。
+- **已有部署**：从 beta.18 升级主控时，SQLite 会从版本 9 自动迁移到 11（此前源码的版本 10 也可升级）。先备份原数据库、配置和原签名密钥，使用[管理端升级脚本](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.20/docs/deployment.md#upgrade-server)，不需要重新安装、初始化或绑定 Agent。原账号、线路、规则和订阅链接保留。只有启用 UDP 的入口需要[Agent 升级](https://github.com/riyan6/Astelo/blob/v0.1.0-beta.20/docs/deployment.md#upgrade-agent)；升级 Agent 会短暂影响该入口连接。如需回退 Agent，先关闭该线路所有 UDP 并等管理端确认已应用。旧版主控不能直接打开版本 11 数据库，须按升级指南恢复升级前配套备份。

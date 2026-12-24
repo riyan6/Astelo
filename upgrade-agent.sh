@@ -2,7 +2,7 @@
 # Only the entry Agent. Never replace credentials or replay state.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.19
+tag=v0.1.0-beta.20
 base=/opt/astelo
 service=astelo-agent
 config=/etc/astelo-agent/config.json
@@ -11,6 +11,14 @@ state=/var/lib/astelo-agent/state.json
 unit=/etc/systemd/system/astelo-agent.service
 drop=$unit.d/low-port.conf
 die() { echo "Astelo: $*" >&2; exit 1; }
+# 验证同一发布系列的较早版本，数字比较；每次发版无需手工更新旧版本名单。
+supported_beta_source() {
+  local from=$1 to=$2 minimum=$3 previous
+  [[ $from =~ ^v0\.1\.0-beta\.([1-9][0-9]{0,5})$ ]] || return 1
+  previous=${BASH_REMATCH[1]}
+  [[ $to =~ ^v0\.1\.0-beta\.([1-9][0-9]{0,5})$ ]] || return 1
+  (( previous >= minimum && previous < BASH_REMATCH[1] ))
+}
 action=upgrade
 if (( $# )); then
   [[ $# == 2 && ( $1 == redeploy || $1 == uninstall ) && $2 =~ ^[0-9a-f]{64}$ ]] || die '请从面板重新复制完整命令'
@@ -133,11 +141,11 @@ else
   fi
   if [[ $action == upgrade ]]; then listeners "$pid" || die '原 Agent 未正常监听或存在未应用配置，请先排查'; fi
   old=$(runuser -u astelo-agent -- "$base/$service" --version)
-  case $old in
-    "$tag") if [[ $action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi ;;
-    v0.1.0-beta.[1-9]|v0.1.0-beta.10|v0.1.0-beta.11|v0.1.0-beta.12|v0.1.0-beta.13|v0.1.0-beta.14|v0.1.0-beta.15|v0.1.0-beta.16|v0.1.0-beta.17) ;;
-    *) die "不支持从 $old 操作，请手动核对版本" ;;
-  esac
+  if [[ $old == "$tag" ]]; then
+    if [[ $action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi
+  else
+    supported_beta_source "$old" "$tag" 1 || die "不支持从 $old 操作，请手动核对版本"
+  fi
   stamp=$(sha256sum "$config" "$token" "$unit" "$service")
 fi
 if [[ $action == uninstall ]]; then

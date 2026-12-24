@@ -2,7 +2,7 @@
 # Default systemd Server only. Run manually as root during a maintenance window.
 set -euo pipefail
 umask 077
-tag=v0.1.0-beta.19
+tag=v0.1.0-beta.20
 base=/opt/astelo
 config=/etc/astelo/server.json
 db=/var/lib/astelo/server.db
@@ -10,6 +10,14 @@ unit=/etc/systemd/system/astelo-server.service
 service=astelo-server
 url=http://127.0.0.1:8080
 die() { echo "Astelo: $*" >&2; exit 1; }
+# 验证同一发布系列的较早版本，数字比较；每次发版无需手工更新旧版本名单。
+supported_beta_source() {
+  local from=$1 to=$2 minimum=$3 previous
+  [[ $from =~ ^v0\.1\.0-beta\.([1-9][0-9]{0,5})$ ]] || return 1
+  previous=${BASH_REMATCH[1]}
+  [[ $to =~ ^v0\.1\.0-beta\.([1-9][0-9]{0,5})$ ]] || return 1
+  (( previous >= minimum && previous < BASH_REMATCH[1] ))
+}
 [[ $# == 0 && $EUID == 0 && $(uname -s) == Linux ]] || die '请在管理机使用 root 执行 bash upgrade-server.sh'
 case $(uname -m) in
   x86_64|amd64) arch=amd64 ;;
@@ -29,11 +37,10 @@ done
 jq -e '.listen=="127.0.0.1:8080" and .database=="/var/lib/astelo/server.db" and .staticDir=="/opt/astelo/dist"' "$config" >/dev/null || die '自定义配置请手动升级'
 [[ $(systemctl show -p FragmentPath --value "$service") == "$unit" ]] || die '非默认 systemd unit'
 old=$(./"$service" --version)
-case $old in
-  "$tag") echo "已是 $tag"; exit 0 ;;
-  v0.1.0-beta.1|v0.1.0-beta.2|v0.1.0-beta.3|v0.1.0-beta.4|v0.1.0-beta.5|v0.1.0-beta.6|v0.1.0-beta.7|v0.1.0-beta.8|v0.1.0-beta.9|v0.1.0-beta.10|v0.1.0-beta.11|v0.1.0-beta.12|v0.1.0-beta.13|v0.1.0-beta.14|v0.1.0-beta.15|v0.1.0-beta.16|v0.1.0-beta.17) ;;
-  *) die "不支持从 $old 升级，请查阅对应版本说明" ;;
-esac
+if [[ $old == "$tag" ]]; then
+  echo "已是 $tag"; exit 0
+fi
+supported_beta_source "$old" "$tag" 1 || die "不支持从 $old 升级，请查阅对应版本说明"
 key=/root/astelo-secrets/approval.key
 [[ -f $key && ! -L $key && $(stat -c '%u:%a:%s' "$key") =~ ^0:(400|600):64$ ]] || die '请检查原始管理机签名私钥、归属和权限，勿重新生成'
 version=$(systemctl --version | awk 'NR==1 {print $2}')

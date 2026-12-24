@@ -15,6 +15,7 @@ IMAGE
       -v "$RUNNER_TEMP/beta15/astelo-agent:/beta15-agent:ro" \
       -v "$RUNNER_TEMP/beta16/astelo-agent:/beta16-agent:ro" \
       -v "$RUNNER_TEMP/beta17/astelo-agent:/beta17-agent:ro" \
+      -v "$RUNNER_TEMP/beta18/astelo-agent:/beta18-agent:ro" -v "$RUNNER_TEMP/beta19/astelo-agent:/beta19-agent:ro" \
       -v "$PWD/release:/release:ro" -v "$PWD/scripts/test-openrc.sh:/test:ro" "$image" bash /test guest "$port"
   done
   exit 0
@@ -170,7 +171,8 @@ if [[ -f /.dockerenv || -f /beta9-agent ]]; then
   check
   echo "Verified beta.9 OpenRC Agent upgrade on port $port"
 fi
-for v in 12 13 14 15 16 17; do
+for v in 12 13 14 15 16 17 18 19; do
+  if [[ $v == 18 || $v == 19 ]] && [[ -f /.dockerenv ]]; then test -f /beta$v-agent; fi
   [[ -f /beta$v-agent ]] || continue
   rc-service astelo-agent stop
   install -m 0755 "/beta$v-agent" /opt/astelo/astelo-agent
@@ -181,10 +183,10 @@ for v in 12 13 14 15 16 17; do
     sleep 1
   done
   check
-  sh /release/agent-setup.sh redeploy "$identity"
+  if [[ $v == 18 ]]; then bash /release/upgrade-agent.sh; else sh /release/agent-setup.sh redeploy "$identity"; fi
   test "$(/opt/astelo/astelo-agent --version)" = "$(cat VERSION)"
   check
-  echo "Verified beta.$v OpenRC Agent repair on port $port"
+  echo "Verified beta.$v OpenRC Agent upgrade/repair on port $port"
 done
 old=$(< /run/astelo-agent/agent.pid)
 bash /release/upgrade-agent.sh

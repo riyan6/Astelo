@@ -197,11 +197,12 @@ openrc_maintain() (
     fi
     if [[ $or_action == upgrade ]]; then or_listeners "$or_pid" || die '当前监听未就绪'; fi
     or_old=$(su-exec astelo-agent:astelo-agent "$or_program" --version)
-    case "$or_old" in
-      "$tag") if [[ $or_action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi ;;
-      v0.1.0-beta.9|v0.1.0-beta.10|v0.1.0-beta.11|v0.1.0-beta.12|v0.1.0-beta.13|v0.1.0-beta.14|v0.1.0-beta.15|v0.1.0-beta.16|v0.1.0-beta.17) ;;
-      *) die "非受支持的 OpenRC 版本：$or_old" ;;
-    esac
+    if [[ $or_old == "$tag" ]]; then
+      if [[ $or_action == upgrade ]]; then echo "已是 $tag，未重启"; exit 0; fi
+    else
+      # 与调用此文件的 upgrade-agent.sh 共用判断，保留 OpenRC 引入时的最低版本。
+      supported_beta_source "$or_old" "$tag" 9 || die "非受支持的 OpenRC 版本：$or_old"
+    fi
     or_bin_stamp=$(sha256sum "$or_program")
   fi
 

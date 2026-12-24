@@ -39,6 +39,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm build
       - run: go test ./... && go test -race ./... && go vet ./...
+      - run: bash scripts/test-upgrade-versions.sh
       - name: Build and verify Linux archives
         env:
           TAG: ${{ steps.version.outputs.tag }}
@@ -95,7 +96,7 @@ jobs:
             exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs "$1" -test.run "^TestPublicInterfaceRoute$" -test.v -test.count=1 -test.timeout 40s
           ' bash "$dir/agent.test" | tee "$dir/result"
           grep -Fq -- '--- PASS: TestPublicInterfaceRoute ' "$dir/result"
-      - name: Build exact beta.9 and beta.12–17 programs for in-place upgrade tests
+      - name: Build exact beta.9 and beta.12–19 programs for in-place upgrade tests
         run: |
           dir="$RUNNER_TEMP/beta9"
           mkdir "$dir"
@@ -132,6 +133,16 @@ jobs:
           git archive cc9150e59348796a2c8ffc3566720c4fbb4e9f56 | tar xf - -C "$dir"
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.17" -o astelo-server ./cmd/server)
           (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.17" -o astelo-agent ./cmd/agent)
+          dir="$RUNNER_TEMP/beta18"
+          mkdir "$dir"
+          git archive 7029e61f9f3f3c97a4b00927e6040dd2337403ec | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.18" -o astelo-server ./cmd/server)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.18" -o astelo-agent ./cmd/agent)
+          dir="$RUNNER_TEMP/beta19"
+          mkdir "$dir"
+          git archive beb3f949a4030777b3ab4bce1f638c5ed5b6113f | tar xf - -C "$dir"
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.19" -o astelo-server ./cmd/server)
+          (cd "$dir" && CGO_ENABLED=0 go build -trimpath -ldflags="-X astral/internal/protocol.BuildVersion=v0.1.0-beta.19" -o astelo-agent ./cmd/agent)
       - name: Exercise the copied Agent commands on Alpine OpenRC
         run: bash scripts/test-openrc.sh
       - name: Test installation and management upgrade on systemd
