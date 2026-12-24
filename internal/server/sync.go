@@ -166,14 +166,14 @@ func (t tx) sync(uid, binding string, b []byte, measure bool) protocol.Reply {
 			t.exec("update agents set failed_rev=?,error_code=? where line_uid=?", v.Rev, v.Code, uid)
 		}
 	}
-	t.exec("update agents set last_seq=?,last_seen=?,applied_rev=?,runtime=?,version=?,issues=?,local_services=? where line_uid=?", a.Seq, now(), applied, a.Runtime, a.Version, string(encode(a.Issues)), string(encode(a.LocalServices)), uid)
+	t.exec("update agents set last_seq=?,last_seen=?,applied_rev=?,runtime=?,version=?,issues=?,local_services=?,udp_capable=? where line_uid=?", a.Seq, now(), applied, a.Runtime, a.Version, string(encode(a.Issues)), string(encode(a.LocalServices)), t.udpCapable, uid)
 	reply := protocol.Reply{Time: now(), Line: uid, Binding: binding, Desired: desired, Measure: measure}
 	if failed == nil && (a.Runtime != "ready" || applied == nil || *applied != desired) {
 		reply.Snapshot, reply.Hash = t.snapshot(uid, desired)
 		// 旧 Agent 只接收其原来就支持的精准回环配置；不下发无法应用的整版快照。
 		support := localSupport{direct: directRelease.MatchString(a.Version), legacy: a.LocalServices}
 		for _, r := range routesOf(reply.Snapshot) {
-			if !serviceAllowed(uid, support, r.Target) {
+			if (r.UDP && !t.udpCapable) || !serviceAllowed(uid, support, r.Target) {
 				reply.Snapshot = nil
 				reply.Hash = ""
 				break

@@ -29,4 +29,7 @@ var ForwardNamesLatency string
 //go:embed 009_direct_nodes.sql
 var DirectNodes string
 
-const Version = 9
+//go:embed 010_udp_forward.sql
+var UDPForward string
+
+const Version = 10

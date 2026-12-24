@@ -22,10 +22,14 @@ type port struct {
 	listener *net.TCPListener
 	route    protocol.Route
 	live     map[*session]bool
+	udp      *udpPort
 }
 type Engine struct {
 	host        string
 	dial        Dial
+	dialUDP     UDPDial
+	udpIdle     time.Duration
+	udpCount    int
 	total, per  int
 	apply       sync.Mutex
 	mu          sync.Mutex
@@ -37,7 +41,10 @@ type Engine struct {
 }
 
 func New(host string, d Dial, total, per int) *Engine {
-	return &Engine{host: host, dial: d, total: total, per: per, ports: make(map[int]*port)}
+	return NewDual(host, d, nil, total, per)
+}
+func NewDual(host string, d Dial, u UDPDial, total, per int) *Engine {
+	return &Engine{host: host, dial: d, dialUDP: u, udpIdle: 2 * time.Minute, total: total, per: per, ports: make(map[int]*port)}
 }
 
 var ErrPort = errors.New("PORT_IN_USE")
@@ -53,42 +60,59 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 		return nil, net.ErrClosed
 	}
 	old := e.ports
-	next := make(map[int]*port)
-	seen := map[int]bool{}
+	e.mu.Unlock()
+	next := make(map[int]*port, len(routes))
+	tcp := map[int]*net.TCPListener{}
+	udp := map[int]*udpPort{}
+	ip := net.ParseIP(e.host)
 	for _, r := range routes {
-		if r.Listen < 1 || r.Listen > 65535 || seen[r.Listen] || net.ParseIP(e.host) == nil {
-			e.mu.Unlock()
+		if r.Listen < 1 || r.Listen > 65535 || next[r.Listen] != nil || ip == nil || (r.UDP && e.dialUDP == nil) {
 			return nil, errors.New("invalid listener")
 		}
-		seen[r.Listen] = true
-		if p := old[r.Listen]; p != nil && p.listener != nil {
-			next[r.Listen] = p
+		p := old[r.Listen]
+		if p == nil {
+			p = &port{live: map[*session]bool{}}
 		}
-	}
-	e.mu.Unlock()
-	var staged []*port
-	var missing []int
-	rollback := func() {
-		for _, p := range staged {
-			p.listener.Close()
-		}
-	}
-	for _, r := range routes {
-		if next[r.Listen] != nil {
-			continue
-		}
-		l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: net.ParseIP(e.host), Port: r.Listen})
-		if err != nil {
-			if cold {
-				missing = append(missing, r.Listen)
-				continue
-			}
-			rollback()
-			return nil, errors.Join(ErrPort, err)
-		}
-		p := &port{l, r, map[*session]bool{}}
 		next[r.Listen] = p
-		staged = append(staged, p)
+	}
+	rollback := func() {
+		for _, l := range tcp {
+			l.Close()
+		}
+		for _, u := range udp {
+			u.conn.Close()
+		}
+	}
+	var missing []int
+	for _, r := range routes {
+		p := next[r.Listen]
+		var bindErr error
+		if p.listener == nil {
+			l, err := net.ListenTCP("tcp", &net.TCPAddr{IP: ip, Port: r.Listen})
+			if err != nil {
+				bindErr = err
+			} else {
+				tcp[r.Listen] = l
+			}
+		}
+		if r.UDP && p.udp == nil {
+			l, err := net.ListenUDP("udp", &net.UDPAddr{IP: ip, Port: r.Listen})
+			if err != nil {
+				bindErr = err
+			} else {
+				udp[r.Listen] = newUDPPort(l)
+			}
+		}
+		if bindErr != nil {
+			if !cold {
+				rollback()
+				return nil, errors.Join(ErrPort, bindErr)
+			}
+			missing = append(missing, r.Listen)
+			if p.listener == nil && tcp[r.Listen] == nil && (!r.UDP || (p.udp == nil && udp[r.Listen] == nil)) {
+				delete(next, r.Listen)
+			}
+		}
 	}
 	if persist != nil {
 		if err := persist(); err != nil {
@@ -98,7 +122,8 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 	}
 	var drop []*session
 	var retired []*net.TCPListener
-	// 和接收登记共用同一临界区，强制切换只捕获提交点之前的会话。
+	var closedUDP []*udpPort
+	var retiredPeers []*udpPeer
 	e.mu.Lock()
 	for n, p := range old {
 		if p != next[n] {
@@ -108,6 +133,11 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 			for s := range p.live {
 				drop = append(drop, s)
 			}
+			if p.udp != nil {
+				retiredPeers = append(retiredPeers, e.retireUDP(p.udp)...)
+				closedUDP = append(closedUDP, p.udp)
+				p.udp = nil
+			}
 		}
 	}
 	for _, r := range routes {
@@ -115,10 +145,24 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 		if p == nil {
 			continue
 		}
-		if p.route.Rule != r.Rule || p.route.Epoch != r.Epoch {
+		switched := p.route.Rule != r.Rule || p.route.Epoch != r.Epoch
+		if switched {
 			for s := range p.live {
 				drop = append(drop, s)
 			}
+		}
+		if u := p.udp; u != nil && (!r.UDP || switched || p.route.Target != r.Target) {
+			retiredPeers = append(retiredPeers, e.retireUDP(u)...)
+			if !r.UDP {
+				closedUDP = append(closedUDP, u)
+				p.udp = nil
+			}
+		}
+		if l := tcp[r.Listen]; l != nil {
+			p.listener = l
+		}
+		if u := udp[r.Listen]; u != nil {
+			p.udp = u
 		}
 		p.route = r
 	}
@@ -130,9 +174,20 @@ func (e *Engine) Apply(routes []protocol.Route, cold bool, persist func() error)
 	for _, l := range retired {
 		l.Close()
 	}
-	for _, p := range staged {
+	for _, u := range closedUDP {
+		u.conn.Close()
+	}
+	// Replies already in a socket write can finish before we acknowledge the switch, never after it.
+	for _, s := range retiredPeers {
+		s.drain()
+	}
+	for n, l := range tcp {
 		e.wg.Add(1)
-		go e.accept(p, p.listener, p.route.Listen)
+		go e.accept(next[n], l, n)
+	}
+	for n, u := range udp {
+		e.wg.Add(1)
+		go e.serveUDP(n, next[n], u)
 	}
 	for _, s := range drop {
 		e.closePair(s)
@@ -151,7 +206,7 @@ func (e *Engine) Issues(routes []protocol.Route) []int {
 	defer e.mu.Unlock()
 	issues := []int{}
 	for _, r := range routes {
-		if p := e.ports[r.Listen]; p == nil || p.listener == nil || p.route != r {
+		if p := e.ports[r.Listen]; p == nil || p.listener == nil || (r.UDP && p.udp == nil) || p.route != r {
 			issues = append(issues, r.Listen)
 		}
 	}
@@ -259,6 +314,12 @@ func (e *Engine) Stop(grace time.Duration) {
 	e.mu.Lock()
 	e.closed = true
 	ports := e.ports
+	for _, p := range ports {
+		if p.udp != nil {
+			e.retireUDP(p.udp)
+			p.udp.conn.Close()
+		}
+	}
 	e.ports = nil
 	e.mu.Unlock()
 	for _, p := range ports {

@@ -91,7 +91,7 @@ Idempotency-Key: 1db4ca9c-7a57-431f-84e8-c261b90ff719
 
 ## 落地与转发
 
-线路 type、节点 ipType 和 compatGroup 仅为旧数据兼容。落地 protocol 仍表示 TCP 或 UDP，只有 TCP 可录入协议。
+线路 type、节点 ipType 和 compatGroup 仅为旧数据兼容。落地 protocol 仍表示 TCP 或 UDP，只有 TCP 类型资产可录入协议。转发规则另用可选布尔字段 `udp` 指定是否同端口同时监听 TCP 和 UDP（新规则省略为 false；编辑省略保留旧值）。尚未升级的已上线 Agent 不可启用 UDP，返回 AGENT_UPGRADE_REQUIRED。管理端仅向同步请求含 `Astelo-Capabilities: udp-forward-v1` 的 Agent 发送含 UDP 的快照，旧 Agent 继续使用最后确认配置。
 
 - POST /profiles：请求体含 exitId、protocol、host、port 和可选 name。Shadowsocks 需 method、password；Vless 固定为 TCP REALITY Vision，需 uuid、sni、publicKey，可传 shortId、fingerprint、spiderX。返回 ids[0]。PUT /profiles/{id} 同结构，原协议不变时密码或 UUID 留空沿用。DELETE 不带正文；引用中的配置禁止删除或原地更换关键参数。
 - GET /network 的 exits[].profiles 提供 id、公开参数以及只读 matchKey，永不返回 password 或 uuid。不要将凭据放入名称、URL 或日志。含协议时 GET /backup 返回 409 DATABASE_BACKUP_REQUIRED，请备份数据库与签名密钥。

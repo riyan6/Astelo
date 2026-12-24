@@ -43,7 +43,7 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 		ssID = x.changeProfile("POST", "", encode(ss))
 		v1ID = x.changeProfile("POST", "", encode(v1))
 		v2ID = x.changeProfile("POST", "", encode(v2))
-		x.rule(Rule{ID: "S", Name: "香港", Line: "L", Exit: "A", Port: 8443, Enabled: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
+		x.rule(Rule{ID: "S", Name: "香港", Line: "L", Exit: "A", Port: 8443, Enabled: &on, UDP: &on, ProfileID: ssID, ProfileIDs: []string{ssID}}, nil, saveRule)
 		x.rule(Rule{ID: "V", Name: "香港", Line: "L", Exit: "B", Port: 9443, Enabled: &on, ProfileID: v1ID, ProfileIDs: []string{v1ID, v2ID}}, nil, saveRule)
 	})
 	var upstreamCalls atomic.Int64
@@ -192,7 +192,7 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 	}
 	out := getYAML(header)
 	if len(out.Proxies) != 2 || out.Proxies[0]["server"] != "external.example" || out.Proxies[0]["port"] != 4430 ||
-		out.Proxies[0]["password"] != ss.Password || out.Proxies[1]["server"] != "other-entry.example" ||
+		out.Proxies[0]["udp"] != true || out.Proxies[1]["udp"] != false || out.Proxies[0]["password"] != ss.Password || out.Proxies[1]["server"] != "other-entry.example" ||
 		out.Proxies[1]["port"] != 8444 || out.Proxies[1]["uuid"] != v1.UUID || out.Proxies[1]["flow"] != "xtls-rprx-vision" ||
 		!slices.Equal(out.Rules, []string{"RULE-SET,开发工具,切换入口", "MATCH,切换入口"}) || out.Providers["开发工具"]["url"] != upstream.URL+"/fixture.yaml" {
 		t.Fatal("compiled config did not contain selected public entry and generated rule/group/profile fields")

@@ -17,6 +17,7 @@ type enrollmentPlan struct {
 	UID       string   `json:"lineUid"`
 	Host      string   `json:"host"`
 	Ports     []int    `json:"ports"`
+	UDPPorts  []int    `json:"udpPorts,omitempty"`
 	DenyHosts []string `json:"denyHosts"`
 	ServerURL string   `json:"serverUrl"`
 	PublicKey string   `json:"publicKey"`
@@ -81,6 +82,9 @@ func (t tx) plan(line string, manual int) enrollmentPlan {
 	} else {
 		require(manual == 0, "请使用线路已配置的监听端口")
 	}
+	// Keep the existing allowed numeric ports. Only opted-in, enabled rules
+	// need an additional UDP bind preflight before redeeming the ticket.
+	t.each("select port from rules where line_id=? and enabled and udp order by port", []any{line}, func(r *sql.Rows) { var n int; check(r.Scan(&n)); p.UDPPorts = append(p.UDPPorts, n) })
 	p.DenyHosts = []string{protocol.Host(u.Hostname())}
 	t.each("select host from lines union select entry_host from line_mappings", nil, func(r *sql.Rows) {
 		var host string

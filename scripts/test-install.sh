@@ -224,13 +224,13 @@ else:
             assert "REJECT" in config
         if case == "16":
             import sqlite3
-            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (9,)
+            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (10,)
             assert payload == pathlib.Path("/root/ci-clash-path").read_bytes()
             assert links["v2raynPath"] == path.removesuffix(".yaml") + ".txt"
             conn.request("GET", links["v2raynPath"])
             res = conn.getresponse()
             assert res.status == 200 and res.read() == pathlib.Path("/root/ci-clash-v2raynPath").read_bytes()
-            print("Verified exact beta.16 schema v8 to v9 with both subscription URLs and bytes unchanged")
+            print("Verified exact beta.16 schema v8 to v10 with both subscription URLs and bytes unchanged")
         if case == "15":
             from base64 import b64decode
             from urllib.parse import urlsplit

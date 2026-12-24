@@ -94,6 +94,22 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	profiles := map[string]string{}
 	for _, id := range []string{"A", "B", "C"} {
 		l := listen()
+		if !fixed {
+			// The landing serves both real kernel protocols at the same numeric endpoint.
+			u, err := net.ListenUDP("udp4", &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port(l)})
+			must(err)
+			t.Cleanup(func() { u.Close() })
+			go func() {
+				var b [65535]byte
+				for {
+					n, peer, err := u.ReadFromUDPAddrPort(b[:])
+					if err != nil {
+						return
+					}
+					u.WriteToUDPAddrPort(append([]byte(id+"|"), b[:n]...), peer)
+				}
+			}()
+		}
 		go func() {
 			for {
 				c, e := l.Accept()
@@ -157,7 +173,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 		if fixed && i == 1 {
 			break
 		}
-		call("POST", "rules", server.M{"id": fmt.Sprint(i), "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "profileId": profiles["A"], "profileIds": []string{profiles["A"], profiles["B"]}}, 202)
+		call("POST", "rules", server.M{"id": fmt.Sprint(i), "udp": !fixed && i == 0, "lineId": "L", "exitId": "A", "port": port(l), "enabled": true, "profileId": profiles["A"], "profileIds": []string{profiles["A"], profiles["B"]}}, 202)
 	}
 	stop := start()
 	wait := func() {
@@ -188,6 +204,28 @@ func testEndToEnd(t *testing.T, fixed bool) {
 		if v != id+"|ok\n" {
 			t.Fatal(v)
 		}
+	}
+	var uc *net.UDPConn
+	udpEcho := func(id string) {
+		t.Helper()
+		if fixed {
+			return
+		}
+		must(uc.SetDeadline(time.Now().Add(2 * time.Second)))
+		_, err := uc.Write([]byte{0, 7, 255})
+		must(err)
+		var b [32]byte
+		n, err := uc.Read(b[:])
+		must(err)
+		if !bytes.Equal(b[:n], append([]byte(id+"|"), 0, 7, 255)) {
+			t.Fatal("wrong UDP landing", b[:n])
+		}
+	}
+	if !fixed {
+		uc, e = net.DialUDP("udp4", nil, &net.UDPAddr{IP: net.IPv4(127, 0, 0, 1), Port: port(p)})
+		must(e)
+		t.Cleanup(func() { uc.Close() })
+		udpEcho("A")
 	}
 	c1 := dial(p)
 	if fixed {
@@ -231,6 +269,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	c3 := dial(p)
 	echo(c2, "A")
 	echo(c3, "B")
+	udpEcho("B")
 	call("POST", "rules/0/switch", server.M{"profileId": profiles["A"], "exitId": "A", "mode": "force"}, 202)
 	wait()
 	checkClosed(c3)
@@ -286,6 +325,7 @@ func testEndToEnd(t *testing.T, fixed bool) {
 	}
 	must(e)
 	echo(c4, "A")
+	udpEcho("A")
 	c4.Close()
 	if fixed {
 		echo(dial(q), "A")

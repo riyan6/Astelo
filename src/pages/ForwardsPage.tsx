@@ -27,7 +27,7 @@ const selectClass =
   "h-9 rounded-lg border border-input bg-background px-3 text-sm text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring/50 disabled:opacity-50"
 
 export function ForwardsPage() {
-  const { lines, exits, rules, saveRule, deleteRule, enable, revision, busy } = useNetwork()
+  const { lines, lineStates, exits, rules, saveRule, deleteRule, enable, revision, busy } = useNetwork()
   const [params, setParams] = useSearchParams()
   const isMobile = useIsMobile()
   const lineFilter = params.get("line") ?? ""
@@ -39,6 +39,7 @@ export function ForwardsPage() {
   const [lineId, setLineId] = React.useState(() => params.get("line") ?? "")
   const [ids, setIds] = React.useState<string[]>([])
   const [rev, setRev] = React.useState(revision)
+  const [udp, setUdp] = React.useState(false)
   const [port, setPort] = React.useState("")
   const selectedLine = lines.find((line) => line.id === lineId)
   const entries = mappings(selectedLine)
@@ -75,6 +76,7 @@ export function ForwardsPage() {
     setEditing(rule ?? null)
     setLineId(rule?.lineId ?? lineFilter)
     setPort(rule ? String(rule.port) : "")
+    setUdp(rule?.udp ?? false)
     setName(rule?.name ?? "")
     setRemark(rule?.remark ?? "")
     setError("")
@@ -118,6 +120,7 @@ export function ForwardsPage() {
           profileId: selected.profileId,
           profileIds: ids,
           port: numericPort,
+          udp,
           enabled: editing?.enabled ?? true,
           remark: remark.trim(),
         },
@@ -337,7 +340,8 @@ export function ForwardsPage() {
                   <TableHead>落地节点</TableHead>
                   <TableHead>地区</TableHead>
                   <TableHead>落地地址</TableHead>
-                  <TableHead>协议</TableHead>
+                  <TableHead>落地协议</TableHead>
+                  <TableHead>转发传输</TableHead>
                   <TableHead>备注</TableHead>
                   <TableHead className="sticky right-0 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
                 </TableRow>
@@ -346,6 +350,8 @@ export function ForwardsPage() {
                 {visible.map((rule) => {
                   const line = lines.find((item) => item.id === rule.lineId)
                   const exit = activeTarget(rule, exits) ?? exits.find((item) => item.id === rule.exitId)
+                  const state = lineStates.find(s => s.lineId === rule.lineId)
+                  const awaitingUpgrade = rule.enabled && rule.udp && state?.lastSeen != null && state.udpCapable === false
                   const entryAddress = line ? ingress(line, rule.port) : ""
                   const exitAddress = exit ? endpoint(exit.host, exit.port) : ""
                   return (
@@ -357,6 +363,7 @@ export function ForwardsPage() {
                       <TableCell>{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
                       <TableCell className="max-w-56 truncate" title={exitAddress || undefined}>{exitAddress || "—"}</TableCell>
                       <TableCell>{options.find(x => x.profileId === rule.profileId)?.profileType || "—"}</TableCell>
+                      <TableCell>{rule.udp ? "TCP + UDP" : "TCP"}{awaitingUpgrade && <span className="ml-1 text-xs text-muted-foreground">（待升级 Agent）</span>}</TableCell>
                       <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
                       <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
                     </TableRow>
@@ -439,6 +446,14 @@ export function ForwardsPage() {
                   此入口已有转发，请在原规则上切换落地。
                 </p>
               )}
+            </div>
+            <div className="flex flex-col gap-2">
+              <Label htmlFor="forward-transport">转发传输</Label>
+              <select id="forward-transport" value={udp ? "dual" : "tcp"} className={selectClass} onChange={e => { setUdp(e.target.value === "dual"); setError("") }}>
+                <option value="tcp">仅 TCP</option>
+                <option value="dual">TCP + UDP（同端口）</option>
+              </select>
+              {udp && <p className="text-xs text-muted-foreground">UDP 使用相同的监听端口和落地端口；入口映射、防火墙和落地服务也需要支持 UDP。</p>}
             </div>
             <ProfileChoices line={selectedLine} options={options} ids={ids} onChange={next => {setIds(next);setError("")}} />
             <div className="flex flex-col gap-2">

@@ -33,6 +33,7 @@ type tx struct {
 	actor, request string
 	signingKey     ed25519.PrivateKey
 	origin         string
+	udpCapable     bool
 }
 type problem struct {
 	status        int
@@ -119,7 +120,12 @@ func Open(file string) (*Server, error) {
 		case 8:
 			t.exec(migrations.DirectNodes)
 			fallthrough
+		case 9:
+			t.exec(migrations.UDPForward)
+			fallthrough
 		case migrations.Version:
+			t.exec("select udp from rules limit 0")
+			t.exec("select udp_capable from agents limit 0")
 			t.exec("select id,revision,payload from direct_nodes limit 0")
 			t.exec("select name from rules limit 0")
 			t.exec("select profile_id,endpoint_rev from profile_latest limit 0")

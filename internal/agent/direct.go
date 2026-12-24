@@ -96,11 +96,19 @@ func (a *Agent) directIP(ctx context.Context, t protocol.Target) ([]netip.Addr, 
 
 // 已校验的同机公网目标同时固定源地址和目的地址，拨号时不再解析域名。
 func connect(ctx context.Context, t protocol.Target, ip netip.Addr) (net.Conn, error) {
+	return connectTransport(ctx, t, ip, "tcp")
+}
+
+func connectTransport(ctx context.Context, t protocol.Target, ip netip.Addr, network string) (net.Conn, error) {
 	d := net.Dialer{KeepAlive: 15 * time.Second}
 	if t.LocalLine != "" && !ip.IsLoopback() {
-		d.LocalAddr = &net.TCPAddr{IP: net.IP(ip.AsSlice())}
+		if network == "udp" {
+			d.LocalAddr = &net.UDPAddr{IP: net.IP(ip.AsSlice())}
+		} else {
+			d.LocalAddr = &net.TCPAddr{IP: net.IP(ip.AsSlice())}
+		}
 	}
-	return d.DialContext(ctx, "tcp", protocol.Address(ip.String(), t.Port))
+	return d.DialContext(ctx, network, protocol.Address(ip.String(), t.Port))
 }
 
 // 切换前仅预检新增的本机端点。同一端口正在使用或多条规则复用时不重复拨号。

@@ -25,12 +25,13 @@ type clashChoice struct {
 	host       string
 	port       int
 	active     string
+	udp        bool
 }
 
 // 只读取启用的、已配置协议的转发。始终使用入站对外映射，不将落地地址或监听端口交给客户端。
 func (t tx) clashChoices() []clashChoice {
 	list := []clashChoice{}
-	t.each(`select cr.id, r.name, coalesce(m.entry_host,l.host), coalesce(m.entry_port,r.port), p.id
+	t.each(`select cr.id, r.name, coalesce(m.entry_host,l.host), coalesce(m.entry_port,r.port), p.id,r.udp
  from rules r join clash_routes cr on cr.rule_id=r.id join lines l on l.id=r.line_id
  left join line_mappings m on m.id=l.id and m.listen_port=r.port
  join rule_profiles rp on rp.rule_id=r.id and rp.position=0
@@ -38,7 +39,7 @@ func (t tx) clashChoices() []clashChoice {
  where r.enabled order by r.rowid`, nil, func(row *sql.Rows) {
 		var n clashChoice
 		var label string
-		check(row.Scan(&n.ID, &label, &n.host, &n.port, &n.active))
+		check(row.Scan(&n.ID, &label, &n.host, &n.port, &n.active, &n.udp))
 		if protocol.Host(n.host) == "" || n.port <= 0 || n.port > 65535 {
 			return
 		}
@@ -323,7 +324,7 @@ func (t tx) clashRender(c clashSettings, sub clashSubscription) []byte {
 	allNames := []string{}
 	for _, n := range t.subscriptionNodes(c, sub, groups) {
 		p := t.subscriptionProfile(n)
-		node := M{"name": n.Name, "server": n.host, "port": n.port, "udp": false}
+		node := M{"name": n.Name, "server": n.host, "port": n.port, "udp": n.udp}
 		switch p.Protocol {
 		case "Shadowsocks":
 			node["type"], node["cipher"], node["password"] = "ss", p.Method, p.Password

@@ -1534,6 +1534,9 @@ components:
           type: integer
           minimum: 1
           maximum: 65535
+        udp:
+          type: boolean
+          description: 为 true 时同一端口同时转发 TCP 与 UDP。新增省略为仅 TCP，编辑省略保留原值。
         enabled:
           type: boolean
       required:

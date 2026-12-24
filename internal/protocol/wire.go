@@ -45,7 +45,12 @@ func (t Target) Approved(key ed25519.PublicKey) bool {
 	return e == nil && len(key) == 32 && ed25519.Verify(key, t.Message(), sig)
 }
 
+// Only advertise this capability in the HTTP header: older controllers strictly decode Report.
+const CapabilityHeader = "Astelo-Capabilities"
+const UDPForward = "udp-forward-v1"
+
 type Route struct {
+	UDP    bool   `json:"udp,omitempty"`
 	Rule   string `json:"ruleId"`
 	Listen int    `json:"port"`
 	Epoch  int64  `json:"epoch"`

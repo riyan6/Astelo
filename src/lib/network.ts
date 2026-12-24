@@ -106,6 +106,7 @@ export type ForwardRule = {
   exitId: string
   port: number
   enabled: boolean
+  udp?: boolean
   remark: string
   compatGroup?: string
   profileIds?: string[]
@@ -134,6 +135,7 @@ export type LineState = {
   retirementPending: boolean
   agentBound: boolean
   panelEnrolled?: boolean
+  udpCapable?: boolean
   fixedSync?: boolean
   lastSeen: number | null
 }

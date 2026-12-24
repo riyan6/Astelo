@@ -10,9 +10,23 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"strconv"
 	"syscall"
 	"time"
 )
+
+func checkUDPListen(host, rawPort string) error {
+	ip := net.ParseIP(host)
+	port, err := strconv.Atoi(rawPort)
+	if ip == nil || ip.IsUnspecified() || err != nil || port < 1 || port > 65535 || strconv.Itoa(port) != rawPort {
+		return fmt.Errorf("invalid UDP listen address")
+	}
+	listener, err := net.ListenUDP("udp", &net.UDPAddr{IP: ip, Port: port})
+	if err != nil {
+		return err
+	}
+	return listener.Close()
+}
 
 func main() {
 	config := flag.String("config", "/etc/astelo-agent/config.json", "config")
@@ -20,6 +34,16 @@ func main() {
 	flag.Parse()
 	if *version {
 		fmt.Println(protocol.BuildVersion)
+		return
+	}
+	// 只预检启用 UDP 的规则；按真实绑定地址尝试，避免其他网卡同号端口被误判。
+	if flag.Arg(0) == "check-udp-listen" {
+		if flag.NArg() != 3 {
+			log.Fatal("usage: check-udp-listen IP PORT")
+		}
+		if err := checkUDPListen(flag.Arg(1), flag.Arg(2)); err != nil {
+			log.Fatal(err)
+		}
 		return
 	}
 	// Alpine 的 getent 不支持 ahosts；解析安装计划中的完整 A、AAAA 地址供本机保护策略使用。

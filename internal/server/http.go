@@ -6,7 +6,6 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"errors"
-
 	"io"
 	"log"
 	"mime"
@@ -14,6 +13,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -81,6 +81,7 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 		err = s.transact(func(t tx) {
 			t.request = req
 			if !admin {
+				t.udpCapable = slices.Contains(strings.Fields(r.Header.Get(protocol.CapabilityHeader)), protocol.UDPForward)
 				body = t.agent(r.Header.Get("Authorization"), r.URL.Path, r.Method, b, s.Measure)
 				return
 			}

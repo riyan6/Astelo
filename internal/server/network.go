@@ -42,6 +42,7 @@ type Exit struct {
 	Group    string `json:"compatGroup"`
 }
 type Rule struct {
+	UDP        *bool    `json:"udp,omitempty"`
 	Name       string   `json:"name,omitempty"`
 	ProfileID  string   `json:"profileId,omitempty"`
 	ProfileIDs []string `json:"profileIds,omitempty"`
@@ -88,9 +89,13 @@ func (t tx) backup() Backup {
 		check(r.Scan(&x.ID, &x.Name, &x.Region, &x.Provider, &x.Host, &x.Expires, &x.Remark, &x.Port, &x.Protocol, &x.IPType, &x.Group))
 		b.Exits = append(b.Exits, x)
 	})
-	t.each("select id,line_id,exit_id,port,enabled,remark,compat_group,name from rules order by rowid", nil, func(r *sql.Rows) {
+	t.each("select id,line_id,exit_id,port,enabled,remark,compat_group,name,udp from rules order by rowid", nil, func(r *sql.Rows) {
 		var a Rule
-		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group, &a.Name))
+		var udp bool
+		check(r.Scan(&a.ID, &a.Line, &a.Exit, &a.Port, &a.Enabled, &a.Remark, &a.Group, &a.Name, &udp))
+		if udp {
+			a.UDP = &udp
+		}
 		b.Rules = append(b.Rules, a)
 	})
 	byRule := map[string]*Rule{}
@@ -132,9 +137,9 @@ func (t tx) network() M {
 	for _, l := range b.Lines {
 		var uid, runtime, code, issues, agentVersion string
 		var rev int64
-		var bound, panel bool
+		var bound, panel, udpCapable bool
 		var last, applied, failed *int64
-		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null,coalesce(version,''),coalesce(panel_enrolled,0) from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound, &agentVersion, &panel)
+		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null,coalesce(version,''),coalesce(panel_enrolled,0),coalesce(udp_capable,0) from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound, &agentVersion, &panel, &udpCapable)
 		retiring := t.scan("select 1 from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, new(int))
 		if retiring {
 			t.scan("select applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &applied)
@@ -170,7 +175,7 @@ func (t tx) network() M {
 		case delivery == "applying":
 			sync = "applying"
 		}
-		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
+		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "udpCapable": udpCapable, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
 	}
 	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states}
 }
@@ -213,14 +218,14 @@ func publish(t tx, action, detail, retry string) M {
 		var rev int64
 		t.scan("select uid,desired_rev from lines where id=?", []any{l.ID}, &uid, &rev)
 		routes := []protocol.Route{}
-		t.each(`select r.id,r.port,r.epoch,
+		t.each(`select r.id,r.port,r.epoch,r.udp,
  coalesce(p.id,x.uid),x.id,coalesce(p.endpoint_rev,x.endpoint_rev),coalesce(p.host,x.host),
  coalesce(p.port,x.port),coalesce(p.signature,x.signature),coalesce(case when p.id is null then x.local_line_uid else p.local_line_uid end,'')
  from rules r join exits x on x.id=r.exit_id
  left join rule_profiles rp on rp.rule_id=r.id and rp.position=0
  left join exit_profiles p on p.id=rp.profile_id where r.line_id=? and enabled order by r.port`, []any{l.ID}, func(row *sql.Rows) {
 			var a protocol.Route
-			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
+			check(row.Scan(&a.Rule, &a.Listen, &a.Epoch, &a.UDP, &a.UID, &a.ID, &a.Rev, &a.Host, &a.Port, &a.Signature, &a.LocalLine))
 			routes = append(routes, a)
 		})
 		raw, _ := t.snapshot(uid, rev)
@@ -308,6 +313,14 @@ const (
 
 func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 	require(protocol.ID.MatchString(a.ID) && a.Enabled != nil && a.Port > 0 && a.Port <= 65535, "规则编号、启用状态或端口无效")
+	// Older frontends omit this field on edit; retain the existing transport.
+	if a.UDP == nil && old != nil {
+		a.UDP = old.UDP
+	}
+	udp := a.UDP != nil && *a.UDP
+	if udp && *a.Enabled && t.scan("select 1 from agents a join lines l on l.uid=a.line_uid where l.id=? and a.last_seen is not null and not a.udp_capable", []any{a.Line}, new(int)) {
+		fail(409, "AGENT_UPGRADE_REQUIRED", "这条线路的 Agent 尚不支持 UDP，请先升级 Agent，或选择仅 TCP")
+	}
 	a.Remark = clean(a.Remark, 500)
 	a.Name = clean(a.Name, 100)
 	if a.Name == "" && old != nil {
@@ -377,7 +390,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 		require(n < 256, "规则数超限")
 	}
 	if old == nil {
-		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group,name) values(?,?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name)
+		t.exec("insert into rules(id,line_id,line_host,exit_id,port,enabled,remark,compat_group,name,udp) values(?,?,?,?,?,?,?,?,?,?)", a.ID, a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name, udp)
 	} else {
 		// 切换接口和编辑表单共用此处。不同落地编号可能指向同一端点。
 		changedTarget := old.Exit != a.Exit && t.scan(`select 1 from exits a join exits b
@@ -393,7 +406,7 @@ func (t tx) rule(a Rule, old *Rule, action ruleWrite) bool {
 			changedTarget = next.Host != prev.Host || next.Port != prev.Port
 		}
 		disconnect := *old.Enabled && (!*a.Enabled || old.Port != a.Port || changedTarget)
-		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,name=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name, disconnect, a.ID)
+		t.exec("update rules set line_id=?,line_host=?,exit_id=?,port=?,enabled=?,remark=?,compat_group=?,name=?,udp=?,epoch=epoch+? where id=?", a.Line, host, a.Exit, a.Port, *a.Enabled, a.Remark, a.Group, a.Name, udp, disconnect, a.ID)
 	}
 
 	if profiled {

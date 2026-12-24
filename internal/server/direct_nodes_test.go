@@ -1,6 +1,7 @@
 package server
 
 import (
+	"astral/migrations"
 	"bytes"
 	"crypto/ed25519"
 	"encoding/base64"
@@ -243,7 +244,7 @@ func TestDirectNodeMigrationFromV8(t *testing.T) {
 		x.saveClash(encode(clashEdit{Library: c}))
 		x.scan("select payload from clash_config", nil, &before)
 		x.scan("select nonce,token_hash from clash_links where subscription_id='s'", nil, &nonce, &token)
-		x.exec("drop table direct_nodes; pragma user_version=8")
+		x.exec("alter table agents drop column udp_capable; alter table rules drop column udp; drop table direct_nodes; pragma user_version=8")
 	})
 	if e := s.DB.Close(); e != nil {
 		t.Fatal(e)
@@ -263,7 +264,7 @@ func TestDirectNodeMigrationFromV8(t *testing.T) {
 		x.scan("pragma user_version", nil, &v)
 		x.scan("select payload from clash_config", nil, &after)
 		x.scan("select nonce,token_hash from clash_links where subscription_id='s'", nil, &a, &b)
-		if v != 9 || !bytes.Equal(before, after) || nonce != a || token != b || len(x.directNodes()) != 0 || x.clashState().Library.Subscriptions[0].ID != "s" {
+		if v != migrations.Version || !bytes.Equal(before, after) || nonce != a || token != b || len(x.directNodes()) != 0 || x.clashState().Library.Subscriptions[0].ID != "s" {
 			t.Fatal("migration changed old subscription state or credential")
 		}
 	})

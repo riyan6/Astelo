@@ -1,10 +1,10 @@
 # Astelo 运行架构
 
-两个 Go 程序分别位于 [cmd/server](../cmd/server) 和 [cmd/agent](../cmd/agent)。浏览器、入口都经同源 HTTPS 访问管理机。客户端可以直连 Agent 所在 VPS，也可以经服务商的固定入口映射连接。Agent 只复制字节，落地看到的是该 VPS 的出口地址。系统不参与客户端认证，不增加 PROXY 头，不处理 UDP。
+两个 Go 程序分别位于 [cmd/server](../cmd/server) 和 [cmd/agent](../cmd/agent)。浏览器、入口都经同源 HTTPS 访问管理机。客户端可以直连 Agent 所在 VPS，也可以经服务商的固定入口映射连接。Agent 只复制字节，落地看到的是该 VPS 的出口地址。系统不参与客户端认证，不增加 PROXY 头。传输模式按规则选择，默认仅 TCP；启用 UDP 时在同一个数值端口上另建 UDP socket。详情见[同端口转发](deployment.md#udp-forward)。
 
 ## 管理机
 
-[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用二进制嵌入的 [migrations](../migrations/schema.go)。管理端在事务内将 user_version 1–6 升到 7。新迁移只增加 [Clash 订阅配置与链接表](../migrations/007_clash.sql)，旧版线路、快照、绑定和登录数据不变。模板内容由独立用途密钥加密；链接以摘要查询，撤销互不影响。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
+[store.go](../internal/server/store.go) 使用本地文件、WAL、单连接和 immediate 事务。小规模下读写串行，密码计算、网络等待均在事务外。原始设计 SQL 保留作评审依据，实际建库使用二进制嵌入的 [migrations](../migrations/schema.go)。管理端在事务中逐版升级，目前数据库版本为 10。[同端口 UDP 迁移](../migrations/010_udp_forward.sql) 默认关闭 UDP，不重写旧快照。历史第 7 版迁移增加 [Clash 订阅配置与链接表](../migrations/007_clash.sql)，旧版线路、快照、绑定和登录数据不变。模板内容由独立用途密钥加密；链接以摘要查询，撤销互不影响。旧二进制不支持新版数据库，回退时需要升级前的完整数据库备份。
 
 [write.go](../internal/server/write.go) 在检查幂等记录后检查全局版本。事务内更新业务、操作、审计和首次响应，失败全部回滚。[network.go](../internal/server/network.go) 按端口排序生成线路快照，仅发布发生变化的线路。控制面新配置可在离线期间继续提交。最后确认版本至最新版本的快照并集保护尚不能释放的端口和资产。确认下线前禁止换绑。
 

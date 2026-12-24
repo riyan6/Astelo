@@ -43,6 +43,8 @@ prepare_join() {
     (.publicKey|type=="string" and length==43) and
     (.ports | type=="array" and length>0 and length<=256 and length==(unique|length) and
       all(.[]; type=="number" and floor==. and .>=1 and .<=65535)) and
+    (.ports as $ports | (.udpPorts // []) | type=="array" and length<=256 and length==(unique|length) and
+      all(.[]; . as $p | ($ports | index($p))!=null)) and
     (.denyHosts|type=="array" and length>0 and
       all(.[]; type=="string" and test("^[a-zA-Z0-9.:_-]+$") and (startswith("-")|not))) and
     (.host as $h | .denyHosts|index($h)!=null)' "$plan" >/dev/null || die '管理端安装计划无效'
@@ -80,6 +82,9 @@ prepare_join() {
     sockets=$(ss -H -ltn "sport = :$port")
     [[ -z $sockets ]] || die "TCP $port 已被占用，未绑定，也未停止已有服务"
   done < <(jq -r '.ports[]' "$plan")
+  while IFS= read -r port; do
+    "$bin" check-udp-listen "$listen" "$port" || die "本机 $listen 的 UDP $port 无法监听，未绑定，也未停止已有服务"
+  done < <(jq -r '(.udpPorts // [])[]' "$plan")
 }
 
 origin=
@@ -267,7 +272,7 @@ else
       sockets=$(ss -H -ltn "sport = :$first")
       [[ -z $sockets ]] || die "本机 TCP $first 已有监听，未改动原服务，请核对地址和端口"
     fi
-    echo "低端口需要本机服务单独支持；本地白名单限 TCP $ports"
+    echo "低端口需要本机服务单独支持；本机允许端口 $ports（UDP 仅按规则启用）"
   fi
 fi
 

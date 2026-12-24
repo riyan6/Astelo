@@ -129,7 +129,7 @@ func New(c Config) (*Agent, error) {
 		return nil, err
 	}
 	a.resolve = a.addresses
-	a.engine = forward.New(c.Listen, a.dial, c.Max, c.PerPort)
+	a.engine = forward.NewDual(c.Listen, a.dial, a.dialUDP, c.Max, c.PerPort)
 	return a, nil
 }
 func (a *Agent) addresses(ctx context.Context, t protocol.Target) ([]netip.Addr, error) {
@@ -197,18 +197,35 @@ var denied = errors.New("TARGET_DENIED")
 var invalidSnapshot = errors.New("INVALID_SNAPSHOT")
 
 func (a *Agent) dial(ctx context.Context, t protocol.Target) (*net.TCPConn, error) {
+	c, err := a.dialTarget(ctx, t, "tcp")
+	if err != nil {
+		return nil, err
+	}
+	return c.(*net.TCPConn), nil
+}
+func (a *Agent) dialUDP(ctx context.Context, t protocol.Target) (*net.UDPConn, error) {
+	c, err := a.dialTarget(ctx, t, "udp")
+	if err != nil {
+		return nil, err
+	}
+	return c.(*net.UDPConn), nil
+}
+func (a *Agent) dialTarget(ctx context.Context, t protocol.Target, network string) (net.Conn, error) {
 	ips, e := a.resolve(ctx, t)
 	if e != nil {
 		return nil, e
+	}
+	if len(ips) == 0 {
+		return nil, denied
 	}
 	for i, p := range ips {
 		deadline, _ := ctx.Deadline()
 		sub, stop := context.WithTimeout(ctx, time.Until(deadline)/time.Duration(len(ips)-i))
 		var c net.Conn
-		c, e = connect(sub, t, p)
+		c, e = connectTransport(sub, t, p, network)
 		stop()
 		if e == nil {
-			return c.(*net.TCPConn), nil
+			return c, nil
 		}
 	}
 	return nil, e
@@ -319,6 +336,9 @@ func (a *Agent) request(ctx context.Context, path string, in, out any) error {
 	}
 	req.Header.Set("Authorization", "Bearer "+a.token)
 	req.Header.Set("Content-Type", "application/json")
+	if path == "sync" {
+		req.Header.Set(protocol.CapabilityHeader, protocol.UDPForward)
+	}
 	res, e := a.client.Do(req)
 	if e != nil {
 		return e
