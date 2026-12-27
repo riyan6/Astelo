@@ -181,6 +181,27 @@ func (t tx) rotateClashLink(id string) string {
 	return token
 }
 
+func (t tx) accelerationDomain() string {
+	var domain string
+	t.scan("select acceleration_domain from clash_config where singleton=1", nil, &domain)
+	return domain
+}
+
+func (t tx) saveAccelerationDomain(raw []byte) M {
+	var input struct {
+		Domain *string `json:"domain"`
+	}
+	decode(raw, &input)
+	require(input.Domain != nil, "请提供加速订阅域名")
+	domain := strings.ToLower(strings.TrimSpace(*input.Domain))
+	dot := strings.LastIndexByte(domain, '.')
+	require(domain == "" || (dot > 0 && protocol.Host(domain) == domain && !strings.Contains(domain, ":") &&
+		strings.Trim(domain[dot+1:], "0123456789") != ""), "请输入有效域名，例如 aa.com，无需协议、端口或路径")
+	t.exec("update clash_config set acceleration_domain=? where singleton=1", domain)
+	t.audit("设置加速订阅域名", domain, "")
+	return M{"domain": domain}
+}
+
 func (t tx) clashLink(id, method string) (int, any) {
 	if !slices.ContainsFunc(t.clashState().Library.Subscriptions, func(s clashSubscription) bool { return s.ID == id }) {
 		fail(404, "NOT_FOUND", "订阅不存在")
@@ -207,7 +228,7 @@ func (t tx) clashLink(id, method string) (int, any) {
 		fail(405, "METHOD_NOT_ALLOWED", "不支持此操作")
 	}
 	base := "/clash/" + token
-	return http.StatusOK, M{"path": base + ".yaml", "v2raynPath": base + ".txt"}
+	return http.StatusOK, M{"path": base + ".yaml", "v2raynPath": base + ".txt", "accelerationDomain": t.accelerationDomain()}
 }
 
 func (s *Server) subscription(w http.ResponseWriter, r *http.Request) {

@@ -182,7 +182,7 @@ export function DashboardPage() {
   const referenced = new Set(rules.flatMap(r => r.profileIds ?? []))
   const receipts = lineStates.flatMap(s => s.appliedListeners ?? [])
   for (const r of receipts) referenced.add(r.exitUid)
-  const graphNodes = nodes.flatMap(node => {
+  const cards = nodes.map(node => {
     const used = options.filter(x => x.id === node.id && referenced.has(x.profileId))
     // 旧规则只画现有连线；不默认给它绑定同类型配置。
     if (!used.length || rules.some(r => !r.profileId && r.exitId === node.id)) {
@@ -196,18 +196,13 @@ export function DashboardPage() {
       used.push({ ...node, profileId: receipt.exitUid, profileName: "上次确认",
         host: receipt.host, port: receipt.targetPort, endpointRev: undefined })
     }
-    return used
+    return { ...node, profiles: used }
   })
-  const groups = Array.from(new Set(graphNodes.map((node) => node.region)))
-  const exits = groups.flatMap((region, group) => {
-    const members = graphNodes.filter((node) => node.region === region)
-    return members.map((node, index) => ({
-      ...node,
-      group,
-      first: index === 0,
-      count: members.length,
-    }))
-  })
+  const groups = Array.from(new Set(cards.map(node => node.region)), region => ({
+    region,
+    members: cards.filter(node => node.region === region),
+  }))
+  const exits = groups.flatMap(group => group.members.flatMap(node => node.profiles))
   // 先用 Agent 最后确认的监听；只有从未确认过的规则才画虚线，不把期望误当作生效。
   const sources = lines.flatMap((line) => {
     const state = lineStates.find((s) => s.lineId === line.id)
@@ -217,8 +212,8 @@ export function DashboardPage() {
         const applied = state?.appliedListeners?.find((r) => r.ruleId === rule.id)
         if (!applied && !rule.enabled) return []
         const node = applied
-          ? graphNodes.find(n => n.profileId === applied.exitUid) ?? graphNodes.find(n => n.profileId === "legacy:" + applied.exitId)
-          : graphNodes.find(n => n.profileId === (rule.profileId ?? "legacy:" + rule.exitId))
+          ? exits.find(n => n.profileId === applied.exitUid) ?? exits.find(n => n.profileId === "legacy:" + applied.exitId)
+          : exits.find(n => n.profileId === (rule.profileId ?? "legacy:" + rule.exitId))
         if (!node) return []
         const port = applied?.port ?? rule.port
         const isProfile = !node.profileId.startsWith("legacy:")
@@ -272,14 +267,19 @@ export function DashboardPage() {
   const [showLatency, setShowLatency] = useState(true)
 
   const time = useSampleTime()
-  // 分组标题占半行，折叠后的连线仍指向标题中心。
+  // 地区、落地标题和每个协议各占一行。折叠时所有端点收拢到地区标题。
+  const rowHeight = 30
   let rows = 0
-  const rowNumbers = exits.map(({ region, first }) => {
-    if (first) rows += 0.5
-    if (collapsed.includes(region)) return rows - 0.25
-    return ++rows - 0.5
+  const rowNumbers = groups.flatMap(({ region, members }) => {
+    const header = rows++ + 0.5
+    const hidden = collapsed.includes(region)
+    return members.flatMap(({ profiles }) => {
+      if (!hidden) rows++
+      return profiles.map(() => hidden ? header : rows++ + 0.5)
+    })
   })
-  const graphHeight = Math.max(rows * 56, sources.length * 84, 340)
+  const exitHeight = rows * rowHeight
+  const graphHeight = Math.max(exitHeight, sources.length * 84, 340)
   const viewport = useRef<HTMLDivElement>(null)
   const [height, setHeight] = useState(0)
   const [zoom, setZoom] = useState(1)
@@ -303,7 +303,6 @@ export function DashboardPage() {
   const lineY = sources.map(
     (_, i) => 50 + ((i - (sources.length - 1) / 2) * lineGap * 100) / canvasHeight,
   )
-  const exitHeight = Math.min(canvasHeight, rows * 62)
   const exitY = rowNumbers.map((row) => 50 + ((row / rows - 0.5) * exitHeight * 100) / canvasHeight)
   const [sourceId, setSource] = useState<string | null>(null)
   const [destinationId, setDestination] = useState<string | null>(null)
@@ -596,88 +595,82 @@ export function DashboardPage() {
                   dormant={dormant}
                   labels={showLatency ? labels : undefined}
                 />
-                <div
-                  className="topology-exits"
-                  style={{
-                    height: exitHeight,
-                    gridTemplateRows: exits
-                      .filter((node) => node.first)
-                      .map(({ region, count }) =>
-                        collapsed.includes(region) ? "1fr" : `1fr repeat(${count}, 2fr)`,
-                      )
-                      .join(" "),
-                  }}
-                >
-                  {exits.map(
-                    ({ profileId: nodeId, profileName, name, region, provider, first, count, host, port }, id) => (
-                      <Fragment key={nodeId}>
-                        {first && (
-                          <button
-                            className="topology-region"
-                            aria-expanded={!collapsed.includes(region)}
-                            onClick={() => {
-                              setCollapsed(
-                                collapsed.includes(region)
-                                  ? collapsed.filter((r) => r !== region)
-                                  : [...collapsed, region],
-                              )
-                              if (destination !== null && exits[destination].region === region)
-                                setDestination(null)
-                              fit()
-                            }}
-                          >
-                            {collapsed.includes(region) && (
-                              <NodeFlag region={region} className="size-4" />
-                            )}
-                            {region}
-                            <span>{count}</span>
-                            <ChevronDownIcon className="size-3" />
-                          </button>
+                <div className="topology-exits" style={{ height: exitHeight, gridAutoRows: rowHeight }}>
+                  {groups.map(({ region, members }) => (
+                    <Fragment key={region}>
+                      <button
+                        className="topology-region"
+                        aria-expanded={!collapsed.includes(region)}
+                        onClick={() => {
+                          setCollapsed(
+                            collapsed.includes(region)
+                              ? collapsed.filter((r) => r !== region)
+                              : [...collapsed, region],
+                          )
+                          if (destination !== null && exits[destination].region === region)
+                            setDestination(null)
+                          fit()
+                        }}
+                      >
+                        {collapsed.includes(region) && (
+                          <NodeFlag region={region} className="size-4" />
                         )}
-                        {!collapsed.includes(region) && (
-                          <button
-                            className="topology-node topology-exit disabled:opacity-40"
-                            title={`${name} · ${proxyProtocolLabel(exits[id].profileType) || "未选择协议"} · ${endpoint(host, port)}`}
-                            aria-pressed={destination === id}
-                            disabled={
-                              busy ||
-                              !sources.some(
-                                ({ rule }, i) =>
-                                  (source === null || i === source) &&
-                                  rule?.enabled &&
-                                  eligible(rule, exits[id]),
-                              )
-                            }
-                            data-active={targets.includes(id)}
-                            data-linked={
-                              highlight.source !== null && targets[highlight.source] === id
-                            }
-                            onPointerEnter={(event) => {
-                              if (event.pointerType === "mouse" && targets.includes(id))
-                                setHovered({ source: null, destination: id })
-                            }}
-                            onPointerLeave={() => setHovered(null)}
-                            onClick={() =>
-                              source !== null
-                                ? switchExit(sources[source].rule!.id, nodeId)
-                                : (setSelectedRev(revision),
-                                  setDestination(destination === id ? null : nodeId))
-                            }
-                          >
-                            <span className="topology-heading">
-                              <NodeFlag region={region} className="topology-flag" />
-                              <span className="truncate">{name}</span>
-                            </span>
-                            <NodeBadges
-                              port={port}
-                              protocol={proxyProtocolLabel(exits[id].profileType)}
-                              note={exits[id].localLineId && !exits[id].localReady ? "等待 Agent" : profileName || provider}
-                            />
-                          </button>
-                        )}
-                      </Fragment>
-                    ),
-                  )}
+                        {region}
+                        <span>{members.length}</span>
+                        <ChevronDownIcon className="size-3" />
+                      </button>
+                      {!collapsed.includes(region) && members.map(({ id, name, provider, profiles }) => (
+                        <div
+                          key={id}
+                          role="group"
+                          aria-label={name}
+                          className="topology-node topology-exit"
+                          style={{ gridRow: `span ${profiles.length + 1}` }}
+                          data-active={profiles.some(profile => targets.includes(exits.indexOf(profile)))}
+                        >
+                          <span className="topology-heading">
+                            <NodeFlag region={region} className="topology-flag" />
+                            <span className="truncate">{name}</span>
+                          </span>
+                          {profiles.map(profile => {
+                            const index = exits.indexOf(profile)
+                            const { profileId, profileName, profileType, host, port } = profile
+                            const protocol = proxyProtocolLabel(profileType)
+                            const active = targets.includes(index)
+                            return (
+                              <button
+                                key={profileId}
+                                className="topology-profile disabled:opacity-40"
+                                title={`${name} · ${protocol || "未选择协议"} · ${endpoint(host, port)}`}
+                                aria-pressed={destination === index}
+                                disabled={busy || !sources.some(({ rule }, i) =>
+                                  (source === null || i === source) && rule?.enabled && eligible(rule, profile)
+                                )}
+                                data-linked={highlight.source !== null && targets[highlight.source] === index}
+                                onPointerEnter={event => {
+                                  if (event.pointerType === "mouse" && active)
+                                    setHovered({ source: null, destination: index })
+                                }}
+                                onPointerLeave={() => setHovered(null)}
+                                onClick={() =>
+                                  source !== null
+                                    ? switchExit(sources[source].rule!.id, profileId)
+                                    : (setSelectedRev(revision),
+                                      setDestination(destination === index ? null : profileId))
+                                }
+                              >
+                                <NodeBadges
+                                  port={port}
+                                  protocol={protocol}
+                                  note={profile.localLineId && !profile.localReady ? "等待 Agent" : profileName || provider}
+                                />
+                              </button>
+                            )
+                          })}
+                        </div>
+                      ))}
+                    </Fragment>
+                  ))}
                 </div>
               </div>
             </div>

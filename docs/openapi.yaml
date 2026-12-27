@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.20
+  version: 0.1.0-beta.21
 servers:
 - url: "/api/v1"
 security:
@@ -203,6 +203,30 @@ paths:
         '200': {description: 已保存，返回最新配置}
         '409': {description: 版本已变化}
         '422': {description: 订阅或 YAML 校验失败}
+  "/clash/domain":
+    get:
+      summary: 读取加速订阅域名
+      responses:
+        '200': {description: 返回 domain，未设置时为空字符串}
+    put:
+      summary: 保存加速订阅域名，空字符串清除
+      parameters:
+      - name: X-CSRF-Token
+        in: header
+        required: true
+        schema: {type: string}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain]
+              properties:
+                domain: {type: string, example: aa.com}
+      responses:
+        '200': {description: 返回保存后的 domain}
+        '422': {description: 域名格式错误}
   "/clash/links/{id}":
     parameters:
     - name: id
@@ -212,7 +236,7 @@ paths:
     get:
       summary: 读取已有订阅链接
       responses:
-        '200': {description: 返回 path（Clash）与 v2raynPath（v2rayN）}
+        '200': {description: 返回 path（Clash）、v2raynPath（v2rayN）和 accelerationDomain}
         '404': {description: 订阅不存在或链接已停用}
     post:
       summary: 生成新订阅链接并覆盖已有链接

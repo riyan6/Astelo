@@ -1,12 +1,54 @@
-import { useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { useTheme } from "next-themes"
 import { toast } from "sonner"
+import { Input } from "@/components/ui/input"
 import { Button } from "@/components/ui/button"
-import { api, write } from "@/lib/network"
+import { api, devSubscriptionDomain, write } from "@/lib/network"
 
 export function SettingsPage() {
   const { theme, setTheme } = useTheme()
   const input = useRef<HTMLInputElement>(null)
+
+  const [domain, setDomain] = useState("")
+  const [savedDomain, setSavedDomain] = useState<string>()
+  const [localOnly, setLocalOnly] = useState(false)
+  const [saving, setSaving] = useState(false)
+
+  useEffect(() => {
+    let active = true
+    api<{ domain: string }>("clash/domain").catch(error => {
+      if (import.meta.env.DEV && import.meta.env.ASTELO_PUBLIC_LINK_ORIGIN &&
+          error.status === 404 && error.code === "NOT_FOUND") {
+        return { domain: devSubscriptionDomain(), local: true }
+      }
+      throw error
+    }).then(result => {
+      if (!active) return
+      setLocalOnly("local" in result)
+      setDomain(result.domain)
+      setSavedDomain(result.domain)
+    }).catch(error => {
+      if (active) toast.error("读取加速订阅域名失败，" + error.message)
+    })
+    return () => { active = false }
+  }, [])
+
+  async function saveDomain() {
+    setSaving(true)
+    try {
+      const value = domain.trim().toLowerCase()
+      const result = localOnly
+        ? { domain: devSubscriptionDomain(value) }
+        : await api<{ domain: string }>("clash/domain", "PUT", { domain: value })
+      setDomain(result.domain)
+      setSavedDomain(result.domain)
+      toast.success(result.domain ? "加速订阅域名已保存" : "加速订阅域名已清空")
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "保存失败")
+    } finally {
+      setSaving(false)
+    }
+  }
 
   async function exportData() {
     try {
@@ -72,6 +114,26 @@ export function SettingsPage() {
             </Button>
           ))}
         </div>
+      </section>
+      <section className="rounded-xl border bg-card p-5">
+        <h2 className="text-base font-semibold"><label htmlFor="acceleration-domain">加速订阅域名</label></h2>
+        <p className="mt-1 text-sm text-muted-foreground">
+          仅用于「订阅管理 → 更多」中的加速订阅链接。请使用你控制的域名，开启 HTTPS 并将 /clash/ 转发到管理端。
+        </p>
+        <form className="mt-4 flex max-w-md items-center gap-2" onSubmit={event => {
+          event.preventDefault()
+          void saveDomain()
+        }}>
+          <Input id="acceleration-domain" placeholder="aa.com" autoCapitalize="none" spellCheck={false}
+            value={domain} disabled={saving || savedDomain === undefined}
+            onChange={event => setDomain(event.target.value)} />
+          <Button type="submit" disabled={saving || savedDomain === undefined || domain.trim() === savedDomain}>
+            {saving ? "保存中…" : "保存"}
+          </Button>
+        </form>
+        <p className="mt-2 text-xs text-muted-foreground">{localOnly
+          ? "当前管理端尚未支持此设置，测试域名仅保存在本浏览器。升级管理端后请重新设置。"
+          : "只填域名，清空后保存即可停用加速复制。"}</p>
       </section>
       <section className="rounded-xl border bg-card p-5">
         <h2 className="text-base font-semibold">数据备份</h2>

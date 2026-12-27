@@ -17,7 +17,7 @@ import { useIsMobile } from "@/hooks/use-mobile"
 import { copyLink } from "@/lib/copy-link"
 import { PageLoadError } from "@/components/loading-screen"
 import { useGlobalLoading } from "@/lib/loading"
-import { api, newId, setSubscriptionCount } from "@/lib/network"
+import { api, devSubscriptionDomain, newId, setSubscriptionCount } from "@/lib/network"
 import {
   entries, freshItem, includedPolicies, includedRules, matchTypes, named,
   includedNodeCount, policyChoices, referencedBy, ruleName, ruleTargetOptions, targetName, validateRow,
@@ -255,7 +255,7 @@ export default function SubscriptionsPage({section}:{section:Section}) {
       toast.error(e instanceof Error?e.message:"顺序保存失败")
     } finally { setSaving(false) }
   }
-  async function linkAction(sub:Subscription,mode:"clash"|"v2rayn"|"download"|"rotate"|"disable") {
+  async function linkAction(sub:Subscription,mode:"clash"|"v2rayn"|"download"|"rotate"|"disable",accelerated=false) {
     if(mode==="rotate" && links[sub.id] && !window.confirm("Clash 和 v2rayN 的旧链接会同时失效，确定重置？")) return
     if(mode==="disable" && !window.confirm("Clash 和 v2rayN 都将无法刷新这个订阅，确定停用？")) return
     const path="clash/links/"+encodeURIComponent(sub.id)
@@ -267,10 +267,15 @@ export default function SubscriptionsPage({section}:{section:Section}) {
         toast.success("链接已停用")
         return
       }
-      const url=api<{path:string;v2raynPath:string}>(path,mode==="rotate"?"POST":"GET",mode==="rotate"?{}:undefined).then(link=>{
+      const url=api<{path:string;v2raynPath:string;accelerationDomain?:string}>(path,mode==="rotate"?"POST":"GET",mode==="rotate"?{}:undefined).then(link=>{
         if(mode==="rotate") setView(current=>current?{...current,links:{...current.links,[sub.id]:true}}:current)
         const target=mode==="v2rayn"?link.v2raynPath:link.path
         if(!target) throw Error("未获取到订阅链接，请检查管理端版本")
+        if(accelerated) {
+          const domain=link.accelerationDomain ?? devSubscriptionDomain()
+          if(!domain) throw Error("请先在系统设置中填写加速订阅域名")
+          return new URL(target,"https://"+domain).href
+        }
         // 下载留在同源以保留文件名；复制的订阅则必须让外部客户端也能访问。
         const origin = mode === "download" ? window.location.origin :
           import.meta.env.ASTELO_PUBLIC_LINK_ORIGIN || window.location.origin
@@ -286,7 +291,7 @@ export default function SubscriptionsPage({section}:{section:Section}) {
       }
       const manual=await copyLink(url)
       if(manual) setLinkOpen(manual)
-      else toast.success((mode==="v2rayn"?"v2rayN":"Clash")+" 订阅链接已复制")
+      else toast.success((mode==="v2rayn"?"v2rayN":"Clash")+(accelerated?" 加速订阅链接已复制":" 订阅链接已复制"))
     } catch (e) { toast.error(e instanceof Error?e.message:"订阅链接操作失败") }
     finally { setSaving(false) }
   }
@@ -316,9 +321,11 @@ export default function SubscriptionsPage({section}:{section:Section}) {
                     <DropdownMenuTrigger aria-label={row.name+"更多操作"} render={<Button size="sm" variant="ghost" title="更多操作" disabled={saving}/>}>
                       <EllipsisIcon/><span className="hidden @xl/main:inline">更多</span>
                     </DropdownMenuTrigger>
-                    <DropdownMenuContent align="end" className="w-52">
+                    <DropdownMenuContent align="end" className="w-60">
                       <DropdownMenuItem onClick={()=>void linkAction(row,"clash")}><CopyIcon/>复制 Clash 订阅链接</DropdownMenuItem>
                       <DropdownMenuItem onClick={()=>void linkAction(row,"v2rayn")}><CopyIcon/>复制 v2rayN 订阅链接</DropdownMenuItem>
+                      <DropdownMenuItem onClick={()=>void linkAction(row,"clash",true)}><CopyIcon/>复制 Clash 加速订阅链接</DropdownMenuItem>
+                      <DropdownMenuItem onClick={()=>void linkAction(row,"v2rayn",true)}><CopyIcon/>复制 v2rayN 加速订阅链接</DropdownMenuItem>
                       <DropdownMenuItem onClick={()=>void linkAction(row,"download")}><DownloadIcon/>下载 YAML</DropdownMenuItem>
                       <DropdownMenuSeparator/>
                       <DropdownMenuItem onClick={()=>void linkAction(row,"rotate")}>重置订阅链接</DropdownMenuItem>

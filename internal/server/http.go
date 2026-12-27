@@ -108,6 +108,10 @@ func (s *Server) api(w http.ResponseWriter, r *http.Request) {
 				body = t.changeDirectNode(r.Method, "", "", b)
 			case "GET network":
 				body = t.network()
+			case "GET clash/domain":
+				body = M{"domain": t.accelerationDomain()}
+			case "PUT clash/domain":
+				body = t.saveAccelerationDomain(b)
 			case "GET clash":
 				body = t.clashView()
 			case "PUT clash":

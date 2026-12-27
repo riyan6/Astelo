@@ -93,7 +93,7 @@ func TestDirectNodeSubscriptionsHTTP(t *testing.T) {
 	}}
 	call("PUT", "/api/v1/clash", lib, true, "", 200)
 	lib.Revision++
-	type links struct{ Path, V2raynPath string }
+	type links struct{ Path, V2raynPath, AccelerationDomain string }
 	link := func(id string) links {
 		t.Helper()
 		var l links
@@ -247,6 +247,7 @@ func TestDirectNodeMigrationFromV8(t *testing.T) {
 		x.saveClash(encode(clashEdit{Library: c}))
 		x.scan("select payload from clash_config", nil, &before)
 		x.scan("select nonce,token_hash from clash_links where subscription_id='s'", nil, &nonce, &token)
+		x.exec("alter table clash_config drop column acceleration_domain")
 		x.exec("alter table lines drop column grid_position; alter table exits drop column grid_position; alter table rules drop column grid_position; alter table agents drop column udp_capable; alter table rules drop column udp; drop table direct_nodes; pragma user_version=8")
 	})
 	if e := s.DB.Close(); e != nil {

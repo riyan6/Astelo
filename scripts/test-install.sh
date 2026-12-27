@@ -224,13 +224,13 @@ else:
             assert "REJECT" in config
         if case in ("16","18","19"):
             import sqlite3
-            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (11,)
+            assert sqlite3.connect("/var/lib/astelo/server.db").execute("PRAGMA user_version").fetchone() == (12,)
             assert payload == pathlib.Path("/root/ci-clash-path").read_bytes()
             assert links["v2raynPath"] == path.removesuffix(".yaml") + ".txt"
             conn.request("GET", links["v2raynPath"])
             res = conn.getresponse()
             assert res.status == 200 and res.read() == pathlib.Path("/root/ci-clash-v2raynPath").read_bytes()
-            print(f"Verified exact beta.{case} upgrade to schema v11 with both subscription URLs and bytes unchanged")
+            print(f"Verified exact beta.{case} upgrade to schema v12 with both subscription URLs and bytes unchanged")
         if case == "15":
             from base64 import b64decode
             from urllib.parse import urlsplit
@@ -307,7 +307,7 @@ for fixture in 1 2 3 3signer 5 6 7 8 9 12 13 14 15 16 17 18 19 4; do
   curl -fsS --retry 5 --retry-connrefused --retry-delay 1 http://127.0.0.1:8080/readyz
   exercise before "$fixture"
   if [[ $fixture == 16 ]]; then
-    # Refuse the candidate after it migrates v8 to v11, and verify the exact beta.16 server and feeds recover.
+    # Refuse the candidate after it migrates v8 to v12, and verify the exact beta.16 server and feeds recover.
     runuser() {
       command runuser "$@" || return 1
       if [[ ${!#} == migrate ]]; then touch /root/ci-v9-migrated; return 1; fi

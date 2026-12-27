@@ -35,4 +35,7 @@ var UDPForward string
 //go:embed 011_grid_order.sql
 var GridOrder string
 
-const Version = 11
+//go:embed 012_subscription_domain.sql
+var SubscriptionDomain string
+
+const Version = 12

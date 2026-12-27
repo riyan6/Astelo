@@ -135,6 +135,23 @@ func TestClashSubscriptionHTTP(t *testing.T) {
 		return result.Path
 	}
 	link := readLink("GET", nil)
+	const domainAPI = "/api/v1/clash/domain"
+	request("GET", domainAPI, nil, false, 401)
+	for _, invalid := range []string{"aa.com/path", "aa.com@evil.example", "https://aa.com", "127.0.0.1", "aa.com:443"} {
+		request("PUT", domainAPI, M{"domain": invalid}, true, 422)
+	}
+	for _, domain := range []string{"aa.com", ""} {
+		request("PUT", domainAPI, M{"domain": strings.ToUpper(domain)}, true, 200)
+		_, raw := request("GET", domainAPI, nil, true, 200)
+		var setting struct{ Domain string }
+		decode(raw, &setting)
+		_, raw = request("GET", linkAPI, nil, true, 200)
+		var result struct{ Path, V2raynPath, AccelerationDomain string }
+		decode(raw, &result)
+		if setting.Domain != domain || result.AccelerationDomain != domain || result.Path != link || result.V2raynPath != strings.TrimSuffix(link, ".yaml")+".txt" {
+			t.Fatal("unexpected acceleration domain or changed subscription paths")
+		}
+	}
 	txt := strings.TrimSuffix(link, ".yaml") + ".txt"
 	request("POST", txt, nil, false, 405)
 	request("GET", txt+".yaml", nil, false, 404)

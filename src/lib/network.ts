@@ -221,10 +221,25 @@ export async function api<T>(
   }
   if (!response.ok) {
     if (response.status === 412) void reload()
-    throw Error(data?.message || "请求失败 " + response.status)
+    throw Object.assign(Error(data?.message || "请求失败 " + response.status), { status: response.status, code: data?.code })
   }
   return data as T
 }
+
+// 本地开发连接旧管理端时，按管理端和登录账号隔离测试域名。
+export function devSubscriptionDomain(value?: string) {
+  if (!import.meta.env.DEV || !import.meta.env.ASTELO_PUBLIC_LINK_ORIGIN || !view.email) return ""
+  const key = `astelo:subscription-domain:${import.meta.env.ASTELO_PUBLIC_LINK_ORIGIN}:${view.email}`
+  const domain = value ?? localStorage.getItem(key) ?? ""
+  if (domain && (!validateHost(domain) || !/\.[a-z][a-z0-9-]*$/i.test(domain))) {
+    if (value === undefined) return ""
+    throw Error("请输入有效域名，例如 aa.com，无需协议、端口或路径")
+  }
+  if (value === "") localStorage.removeItem(key)
+  else if (value !== undefined) localStorage.setItem(key, value)
+  return domain
+}
+
 export async function login(email: string, password: string) {
   clear()
   const result = await api<{ csrfToken: string }>("auth/login", "POST", { email, password })

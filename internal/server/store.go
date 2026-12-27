@@ -126,6 +126,9 @@ func Open(file string) (*Server, error) {
 		case 10:
 			t.exec(migrations.GridOrder)
 			fallthrough
+		case 11:
+			t.exec(migrations.SubscriptionDomain)
+			fallthrough
 		case migrations.Version:
 			for _, table := range []string{"lines", "exits", "rules", "direct_nodes"} {
 				t.exec("select grid_position from " + table + " limit 0")
@@ -136,7 +139,7 @@ func Open(file string) (*Server, error) {
 			t.exec("select name from rules limit 0")
 			t.exec("select profile_id,endpoint_rev from profile_latest limit 0")
 			t.exec("select profile_id,minute from profile_samples limit 0")
-			t.exec("select revision,payload from clash_config limit 0")
+			t.exec("select revision,payload,acceleration_domain from clash_config limit 0")
 			t.exec("select subscription_id,token_hash from clash_links limit 0")
 			t.exec("select rule_id,id from clash_routes limit 0")
 			t.exec("select profile_id from rule_profiles limit 0")

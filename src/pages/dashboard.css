@@ -132,13 +132,32 @@
 .topology-region::after { content: ""; height: 1px; background: var(--edge); flex: 1; }
 
 .topology-exits .topology-exit {
-  height: 50px;
+  display: grid;
+  grid-template-rows: subgrid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: center;
+  height: auto;
+  margin-block: 3px;
+  align-self: stretch;
+  position: relative;
   border-radius: 8px;
   font-size: 13px;
 }
 
+.topology-profile {
+  min-width: 0;
+  height: 26px;
+  border-radius: 4px;
+  text-align: left;
+}
+.topology-profile:only-of-type::after { content: ""; position: absolute; inset: 0; }
+.topology-profile:is(:enabled:hover, [data-linked="true"], [aria-pressed="true"]) {
+  background: color-mix(in srgb, var(--ring) 14%, transparent);
+  box-shadow: 0 0 0 1px var(--ring);
+}
+.topology-profile[aria-pressed="true"] { box-shadow: 0 0 0 1px var(--foreground); }
 .topology-exit small { margin: 0; margin-inline-start: auto; min-inline-size: 0; }
-.topology-exit[data-active="false"]:not(:hover, [aria-pressed="true"]) {
+.topology-exit[data-active="false"]:not(:hover, :has([aria-pressed="true"])) {
   background: color-mix(in srgb, var(--node) 65%, var(--canvas));
   color: color-mix(in srgb, var(--foreground) 70%, var(--canvas));
   box-shadow: none;
@@ -150,6 +169,7 @@
   gap: 3px;
   padding-inline: 10px;
 }
+.topology-node.topology-exit { gap: 0; }
 .topology-source { height: 58px; }
 .topology-source.unassigned { height: 76px; }
 .topology-heading, .topology-badges {

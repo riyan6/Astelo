@@ -105,6 +105,7 @@ func testGridOrder(t *testing.T, priorVersion int) {
 		}
 		originalBackup, originalSnapshots, originalClash, originalNodes, originalCatalog = capture(x)
 		// Simulate an occupied beta.18 (v9) or the pre-sort UDP schema (v10), then run Open migration.
+		x.exec("alter table clash_config drop column acceleration_domain")
 		x.exec("alter table lines drop column grid_position; alter table exits drop column grid_position; alter table rules drop column grid_position; alter table direct_nodes drop column grid_position")
 		if priorVersion == 9 {
 			x.exec("alter table rules drop column udp; alter table agents drop column udp_capable")
