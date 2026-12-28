@@ -24,12 +24,22 @@ import { Button } from "@/components/ui/button"
 import { latency, latencyText, useSampleTime, useTrend } from "@/lib/latency"
 import "./dashboard.css"
 
-function NodeBadges({ port, protocol, note }: { port?: number; protocol?: string; note?: string }) {
+function NodeBadges({ port, protocol, note, lineName }: {
+  port?: number
+  protocol?: string
+  note?: string
+  lineName?: string
+}) {
   return (
     <span className="topology-badges">
       <Badge variant="outline" className="topology-port">
         {port ? `:${port}` : "未配置"}
       </Badge>
+      {lineName && (
+        <Badge variant="secondary" className="min-w-0 shrink font-normal text-muted-foreground" title={lineName}>
+          <span className="truncate">{lineName}</span>
+        </Badge>
+      )}
       {protocol && <Badge variant="secondary" data-protocol={protocol}>{protocol}</Badge>}
       {note && <small className="truncate" title={note}>{note}</small>}
     </span>
@@ -528,6 +538,7 @@ export function DashboardPage() {
                           key={`line-${line.id}`}
                           style={style}
                           className="topology-node topology-source unassigned"
+                          title={`${line.name} · ${line.region} · 未配置转发`}
                           to={`/forwards?line=${encodeURIComponent(line.id)}${configured ? "" : "&new=1"}`}
                         >
                           <span className="topology-heading">
@@ -535,7 +546,7 @@ export function DashboardPage() {
                             <span className="truncate">{line.region} · 未配置转发</span>
                             <ArrowUpRightIcon />
                           </span>
-                          <NodeBadges port={entry.port} />
+                          <NodeBadges port={entry.port} lineName={line.name} />
                           <small>{configured ? "暂无确认监听" : "配置转发"}</small>
                         </Link>
                       )
@@ -544,10 +555,11 @@ export function DashboardPage() {
                       <button
                         key={rule.id}
                         className="topology-node topology-source disabled:opacity-40"
-                        title={rule.failure || `${rule.name} · ${line.region} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
+                        title={rule.failure || `${line.name} · ${rule.name} · ${line.region} · ${rule.address} · 监听 ${endpoint(line.host, rule.port)} → ${rule.exit.name} · ${endpoint(rule.exit.host, rule.exit.port)}`}
                         aria-label={[
-                          line.region,
                           rule.name,
+                          line.name,
+                          line.region,
                           rule.address,
                           rule.status,
                           rule.failure,
@@ -581,7 +593,7 @@ export function DashboardPage() {
                           <span className="truncate">{rule.name}</span>
                           {rule.status && <small className="topology-note">{rule.status}</small>}
                         </span>
-                        <NodeBadges port={entry.port} />
+                        <NodeBadges port={entry.port} lineName={line.name} />
                       </button>
                     )
                   })}

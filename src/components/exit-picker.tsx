@@ -65,12 +65,10 @@ export function ExitPicker({ rule, onSwitched }: { rule: ForwardRule; onSwitched
     >
       <SheetTrigger
         aria-label={line.name + "端口" + rule.port + "切换落地"}
-        render={<Button size="sm" variant="outline" />}
+        title="切换落地"
+        render={<Button size="icon-sm" variant="ghost" />}
       >
         <ArrowLeftRightIcon />
-        <span className="hidden @xs/main:inline">
-          切换<span className="hidden @xl/main:inline">落地</span>
-        </span>
       </SheetTrigger>
       <SheetContent className="data-[side=right]:w-full data-[side=right]:sm:max-w-md gap-0">
         <SheetHeader className="pr-10">

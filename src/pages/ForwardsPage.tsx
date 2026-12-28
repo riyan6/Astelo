@@ -341,14 +341,13 @@ export function ForwardsPage() {
               <TableHeader className="bg-muted/40 [&_th]:h-9 [&_th]:text-xs [&_th]:text-muted-foreground">
                 <TableRow>
                   <TableHead className="w-10 px-1" aria-label="排序" />
-                  <TableHead className="pl-4">转发名称</TableHead>
+                  <TableHead className="pl-4">地区</TableHead>
+                  <TableHead>转发名称</TableHead>
                   <TableHead>入口线路</TableHead>
                   <TableHead>入口地址</TableHead>
                   <TableHead>落地节点</TableHead>
-                  <TableHead>地区</TableHead>
                   <TableHead>落地地址</TableHead>
                   <TableHead>落地协议</TableHead>
-                  <TableHead>转发传输</TableHead>
                   <TableHead>备注</TableHead>
                   <TableHead className="sticky right-0 bg-card pr-4 text-right shadow-[-1px_0_var(--border)]">操作</TableHead>
                 </TableRow>
@@ -363,14 +362,16 @@ export function ForwardsPage() {
                   const exitAddress = exit ? endpoint(exit.host, exit.port) : ""
                   return (
                     <SortableGridRow key={rule.id} id={rule.id} label={rule.name} disabled={busy || visible.length<2}>
-                      <TableCell className="max-w-48 truncate pl-4 font-medium" title={rule.name}>{rule.name}</TableCell>
+                      <TableCell className="pl-4">{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
+                      <TableCell className="max-w-48 truncate font-medium" title={rule.name}>{rule.name}</TableCell>
                       <TableCell className="max-w-40 truncate" title={line?.name}>{line?.name ?? "线路已不存在"}</TableCell>
                       <TableCell className="max-w-56 truncate" title={entryAddress || undefined}>{entryAddress || "—"}</TableCell>
                       <TableCell className="max-w-40 truncate font-medium" title={exit?.name}>{exit?.name ?? "节点已不存在"}</TableCell>
-                      <TableCell>{exit ? <span className="flex items-center gap-1.5"><NodeFlag region={exit.region} className="size-4" />{exit.region}</span> : "—"}</TableCell>
                       <TableCell className="max-w-56 truncate" title={exitAddress || undefined}>{exitAddress || "—"}</TableCell>
-                      <TableCell>{options.find(x => x.profileId === rule.profileId)?.profileType || "—"}</TableCell>
-                      <TableCell>{rule.udp ? "TCP + UDP" : "TCP"}{awaitingUpgrade && <span className="ml-1 text-xs text-muted-foreground">（待升级 Agent）</span>}</TableCell>
+                      <TableCell>
+                        {options.find(x => x.profileId === rule.profileId)?.profileType || "—"}
+                        {awaitingUpgrade && <span className="ml-1 text-xs text-muted-foreground">（UDP 待升级 Agent）</span>}
+                      </TableCell>
                       <TableCell className="max-w-40 truncate text-muted-foreground" title={rule.remark}>{rule.remark || "—"}</TableCell>
                       <TableCell className="sticky right-0 bg-card pr-2 shadow-[-1px_0_var(--border)]">{ruleActions(rule)}</TableCell>
                     </SortableGridRow>
