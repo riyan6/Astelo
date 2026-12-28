@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.21` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.22` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -36,7 +36,7 @@ Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理�
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.21/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -84,7 +84,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.21
+  tag=v0.1.0-beta.22
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -104,7 +104,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.21-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.22-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -292,7 +292,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.21
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -323,7 +323,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.21
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -
@@ -341,7 +341,9 @@ beta.13 用户只需更新管理端，刷新面板和客户端订阅即可，不
 
 beta.12 用户只需更新管理端；原入口 Agent 仍使用同样的同步格式。新版本在目录中补测已启用规则的实际落地协议端口，首次读数等下一轮采样，也可在延迟页点刷新。
 
-beta.19/20 用户可直接升级管理端至 beta.21，数据库从版本 11 自动迁移到 12。刷新页面即可使用加速订阅域名和合并后的拓扑，无需升级 Agent。
+beta.21 用户只需升级管理端并刷新页面，数据库保持版本 12。
+
+beta.19/20 用户可直接升级管理端至 beta.22，数据库从版本 11 自动迁移到 12。刷新页面即可使用加速订阅域名和合并后的拓扑，无需升级 Agent。
 
 升级成功后，核对 `/opt/astelo/astelo-server --version` 和管理域名的 `/readyz`（200），浏览器强制刷新并检查原账号、入口与规则。原入口不会因管理端升级而更新同步间隔。需要低端口时见第 4 节。若只有管理端，仍需在入口机单独首次安装 Agent 后才能实际转发。
 

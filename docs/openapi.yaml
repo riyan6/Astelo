@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.21
+  version: 0.1.0-beta.22
 servers:
 - url: "/api/v1"
 security:
