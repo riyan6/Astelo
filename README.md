@@ -45,7 +45,7 @@
 Linux + systemd（管理端需 247+），以下命令仅用于首次安装管理机。使用 Bash 和 curl，支持 x86_64 / ARM64。脚本会下载匹配版本的发布包、校验 SHA-256、初始化配置并启动服务。只处理首次安装，不覆盖原有部署。管理服务使用 systemd 提供的密钥签名，请保留原始密钥并保护好管理机和管理员账号。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22/install.sh -o /root/install.sh && bash /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.23/install.sh -o /root/install.sh && bash /root/install.sh
 ```
 
 1. **管理机选 1**。输入管理域名和邮箱。新机器可选自动安装 Caddy，已有反代则将 HTTPS 转到 `127.0.0.1:8080`。初始密码只写入 `/root/astelo-secrets/admin-password`。
@@ -66,7 +66,7 @@ go build -o bin/astelo-server ./cmd/server
 go build -o bin/astelo-agent ./cmd/agent
 ```
 
-开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.22` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
+开发构建显示 `dev`。本地执行 `bash scripts/package.sh v0.1.0-beta.23` 可生成双架构归档和 SHA-256 清单。[发布工作流](.github/workflows/release.yml) 在 `candidate/v*` 上测试并打包；将 `main` 和同版 `release/v*` 推进到完全相同的绿色提交后，会校验并直接发布该候选工件，不重复构建。直接推版本标签仍执行全套构建测试。
 
 ### 本地前端连接已部署的管理端
 

@@ -2,7 +2,7 @@
 openapi: 3.0.3
 info:
   title: Astelo
-  version: 0.1.0-beta.22
+  version: 0.1.0-beta.23
 servers:
 - url: "/api/v1"
 security:
@@ -399,6 +399,18 @@ paths:
               "$ref": "#/components/schemas/Line"
     delete:
       summary: 删除 Line
+      description: 仅当原机已停止或销毁，可确认退役当前离线绑定。在线 Agent 和实际转发、本机落地引用仍阻止删除。
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                retireBinding:
+                  type: string
+                  description: 来自当前 network.lineStates[].retirementBindingId。仅针对本次看到的绑定确认原机已停止或销毁。
       responses:
         default:
           description: 请求失败

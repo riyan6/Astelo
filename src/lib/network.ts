@@ -133,6 +133,7 @@ export type LineState = {
   errorCode: string
   operationId: string | null
   issues: number[] | null
+  retirementBindingId?: string
   retirementPending: boolean
   agentBound: boolean
   panelEnrolled?: boolean
@@ -469,7 +470,8 @@ export function useNetwork() {
       ),
     importExits: (items: ExitNode[], rev: number) => write("exits/import", "POST", { items: items.map(exitPayload) }, rev),
     deleteExit: (id: string) => write("exits/" + id, "DELETE", undefined, n.revision),
-    deleteLine: (id: string) => write("lines/" + id, "DELETE", undefined, n.revision),
+    deleteLine: (id: string, retireBinding?: string) =>
+      write("lines/" + id, "DELETE", retireBinding ? { retireBinding } : undefined, n.revision),
     deleteRule: (id: string) => write("rules/" + id, "DELETE", undefined, n.revision),
     saveRule: (r: ForwardRule, rev: number, editing: boolean) =>
       write(editing ? "rules/" + r.id : "rules", editing ? "PUT" : "POST", r, rev),

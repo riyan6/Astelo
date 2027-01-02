@@ -138,7 +138,9 @@ func (t tx) mutate(method, path string, b []byte) M {
 		}
 		action = "重试"
 	case len(parts) == 2 && method == "DELETE" && (kind == "lines" || kind == "rules" || kind == "exits"):
-		require(len(b) == 0, "删除请求不接受正文")
+		if kind != "lines" {
+			require(len(b) == 0, "删除请求不接受正文")
+		}
 		if kind == "exits" {
 			if t.scan("select 1 from exit_profiles p join rule_profiles rp on rp.profile_id=p.id where p.exit_id=?", []any{id}, new(int)) {
 				fail(409, "PROFILE_IN_USE", "该落地仍被候选列表引用")
@@ -150,15 +152,7 @@ func (t tx) mutate(method, path string, b []byte) M {
 			catalog = t.scan("select 1 from rules r join rule_profiles rp on rp.rule_id=r.id and rp.position=0 where r.id=? and r.enabled", []any{id}, new(int))
 		}
 		if kind == "lines" {
-			if t.scan("select 1 from exit_profiles p join lines l on p.local_line_uid=l.uid where l.id=?", []any{id}, new(int)) {
-				fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机协议")
-			}
-			var uid string
-			t.scan("select uid from lines where id=?", []any{id}, &uid)
-			if t.scan("select 1 from exits where local_line_uid=?", []any{uid}, new(int)) {
-				fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机落地")
-			}
-			t.supersede(uid)
+			t.prepareLineDelete(id, b)
 		}
 		if t.exec("delete from "+kind+" where id=?", id) == 0 {
 			fail(404, "NOT_FOUND", "对象不存在")
@@ -327,6 +321,55 @@ func (t tx) mutate(method, path string, b []byte) M {
 	}
 	return out
 }
+
+// 先核对线路引用，再处理这一台机器的绑定；后面的线路删除与这里共用事务。
+func (t tx) prepareLineDelete(id string, b []byte) {
+	var req struct {
+		RetireBinding string `json:"retireBinding"`
+	}
+	if len(b) != 0 {
+		decode(b, &req)
+	}
+	var uid string
+	if !t.scan("select uid from lines where id=?", []any{id}, &uid) {
+		fail(404, "NOT_FOUND", "线路不存在")
+	}
+	if t.scan("select 1 from rules where line_id=? limit 1", []any{id}, new(int)) {
+		fail(409, "LINE_IN_USE", "仍有转发使用这条线路，请先移除对应转发")
+	}
+	if t.scan("select 1 from exit_profiles where local_line_uid=? limit 1", []any{uid}, new(int)) {
+		fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机协议")
+	}
+	if t.scan("select 1 from exits where local_line_uid=? limit 1", []any{uid}, new(int)) {
+		fail(409, "LOCAL_SERVICE_IN_USE", "请先移除该线路的本机落地")
+	}
+	var binding string
+	var last *int64
+	bound := t.scan("select binding_id,last_seen from agents where line_uid=?", []any{uid}, &binding, &last)
+	pending := !bound && t.scan("select binding_id from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &binding)
+	at := now()
+	if bound && agentOnline(last, at) {
+		fail(409, "AGENT_ONLINE", "这条线路的 Agent 仍在线。请先停止原机 Agent，待面板显示离线后再删除")
+	}
+	// 面板的确认只针对用户当时看到的绑定，不能顺手撤销刚刚换绑的新机器。
+	if (bound || pending) && req.RetireBinding == "" {
+		fail(409, "AGENT_RETIREMENT_REQUIRED", "仍有 Agent 绑定或待退役记录。确认原机已停用或销毁后，在面板重新删除")
+	}
+	if req.RetireBinding != binding {
+		fail(409, "BINDING_CHANGED", "Agent 绑定已变化，请刷新后重试")
+	}
+	if bound {
+		t.exec("insert into retired_bindings(binding_id,line_uid,applied_rev,revoked_at,confirmed_at) select binding_id,line_uid,applied_rev,?,? from agents where line_uid=?", at, at, uid)
+		t.exec("delete from agents where line_uid=?", uid)
+	} else if pending {
+		t.exec("update retired_bindings set confirmed_at=? where line_uid=? and binding_id=? and confirmed_at is null", at, uid, binding)
+	}
+	if bound || pending {
+		t.audit("确认退役", id+" "+binding, "")
+	}
+	t.supersede(uid)
+}
+
 func (t tx) write(method, path, match, key string, b []byte) (int, any) {
 	if match == "" || !protocol.ID.MatchString(key) {
 		fail(428, "PRECONDITION_REQUIRED", "缺少版本或幂等键")

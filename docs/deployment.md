@@ -1,6 +1,6 @@
 # Astelo · VPS 安装与验证
 
-本指南适用于 `v0.1.0-beta.22` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
+本指南适用于 `v0.1.0-beta.23` 的 Linux AMD64 和 ARM64 发布包。以 Debian / Ubuntu、systemd、root 身份和 Bash 为例。管理端要求 systemd 247 或更高版本。先准备管理域名、可信 HTTPS 证书和一台单独的入口机器。落地使用已有的、你有权管理的 TCP 服务。
 
 **测试前**　保留原转发程序，选两个未占用的高端口。管理机只需对外提供 HTTPS，示例用 Caddy 反代本机 8080。入口只向已授权客户端开放所需 TCP 端口，允许向管理域名出站 HTTPS。禁止将数据库、绑定信息和签名密钥放到静态目录或提交到 Git。
 
@@ -36,7 +36,7 @@ Alpine 3.23 的入口机需要已运行 OpenRC；不适用于没有服务管理�
 新装管理机在 root 终端下载。手动操作时直接运行第二行，按提示选择角色。AI 部署时只下载脚本，然后用下面的参数代替第二行。
 
 ```bash
-curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22/install.sh -o /root/install.sh
+curl -fsSL https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.23/install.sh -o /root/install.sh
 bash /root/install.sh
 ```
 
@@ -84,7 +84,7 @@ mkdir -p /root/astelo-test
 cd /root/astelo-test
 (
   set -eu
-  tag=v0.1.0-beta.22
+  tag=v0.1.0-beta.23
   case "$(uname -m)" in
     x86_64) arch=amd64 ;;
     aarch64|arm64) arch=arm64 ;;
@@ -104,7 +104,7 @@ cd /root/astelo-test
 进入解压目录，下文以 x86_64 为例。ARM64 将末尾改为 `arm64`。任何命令报错先排查，不要跳过失败步骤。
 
 ```bash
-cd /root/astelo-test/astelo-v0.1.0-beta.22-linux-amd64
+cd /root/astelo-test/astelo-v0.1.0-beta.23-linux-amd64
 ```
 
 `deploy/install.sh` 只用于首次安装。它创建系统账户、数据目录、配置模板并复制程序和服务单元；不会自动启动、修改防火墙或覆盖已有安装。若脚本已完成而后续配置失败，直接修正配置继续，勿重跑初始化。
@@ -292,7 +292,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.23
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/upgrade-agent.sh" -o upgrade-agent.sh
   curl -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-agent.sh"' SHA256SUMS | sha256sum -c -
@@ -310,7 +310,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
 正常空闲时收到管理端响应后等 5 秒并加 0–199 毫秒抖动。首次上线、应用结果仍可立即同步，异常有退避。正常在线时每分钟发起一轮延迟采样；管理端关闭探测、时钟偏差、网络中断或长任务都可能导致缺测。
 
 <a id="upgrade-server"></a>
-### 已有管理机：从 beta.1 至 beta.17 升至 beta.18
+### 已有管理机：从本系列旧版升级
 
 适用于原版 systemd 单元、默认路径、监听 `127.0.0.1:8080` 且运行正常的管理端。需要 systemd 247+ 和原始 `/root/astelo-secrets/approval.key`（root 所有，权限 600 或 400，必须与配置中的公钥匹配）。如私钥已离线存放，请从自己的加密备份恢复原文件。**不要重新生成密钥、初始化管理员、重新签发入口或运行首次安装脚本。**
 
@@ -323,7 +323,7 @@ check-config 通过仅说明本地配置可读取。等待网页显示入口在�
   set -euo pipefail
   umask 077
   cd "$(mktemp -d /root/astelo-upgrade.XXXXXXXX)"
-  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.22
+  url=https://github.com/riyan6/Astelo/releases/download/v0.1.0-beta.23
   curl -fsSL --retry 3 "$url/upgrade-server.sh" -o upgrade-server.sh
   curl -fsSL --retry 3 "$url/SHA256SUMS" -o SHA256SUMS
   awk '$2=="upgrade-server.sh"' SHA256SUMS | sha256sum -c -

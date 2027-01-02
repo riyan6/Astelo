@@ -274,9 +274,13 @@ export function NetworkManager({ kind }: { kind: "line" | "exit" }) {
     }
   }
   async function remove(item: Node) {
-    if (!window.confirm(`确定删除「${item.name}」${"port" in item && item.profiles?.length ? "及其全部协议配置" : ""}吗？`)) return
+    const binding = isLine ? lineStates.find(s => s.lineId === item.id)?.retirementBindingId : undefined
+    const question = binding
+      ? `确认原机的 Agent 已停止或 VPS 已销毁，并删除线路「${item.name}」？旧 Agent 的凭据将失效；面板不会停止原机上的转发。`
+      : `确定删除「${item.name}」${"port" in item && item.profiles?.length ? "及其全部协议配置" : ""}吗？`
+    if (!window.confirm(question)) return
     try {
-      if (isLine) await deleteLine(item.id)
+      if (isLine) await deleteLine(item.id, binding)
       else await deleteExit(item.id)
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "删除失败")

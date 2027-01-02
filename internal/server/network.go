@@ -113,6 +113,8 @@ func (t tx) backup() Backup {
 	})
 	return b
 }
+func agentOnline(last *int64, at int64) bool { return last != nil && at-*last <= 15000 }
+
 func (t tx) network() M {
 	b := t.backup()
 	profiles := t.profiles()
@@ -135,19 +137,16 @@ func (t tx) network() M {
 		}{x, rev, line, ready, profiles[x.ID]})
 	}
 	for _, l := range b.Lines {
-		var uid, runtime, code, issues, agentVersion string
+		var uid, runtime, code, issues, agentVersion, binding string
 		var rev int64
 		var bound, panel, udpCapable bool
 		var last, applied, failed *int64
-		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null,coalesce(version,''),coalesce(panel_enrolled,0),coalesce(udp_capable,0) from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound, &agentVersion, &panel, &udpCapable)
-		retiring := t.scan("select 1 from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, new(int))
-		if retiring {
-			t.scan("select applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &applied)
-		}
+		t.scan("select uid,desired_rev,coalesce(runtime,'unknown'),last_seen,applied_rev,failed_rev,coalesce(error_code,''),coalesce(issues,'[]'),binding_id is not null,coalesce(binding_id,''),coalesce(version,''),coalesce(panel_enrolled,0),coalesce(udp_capable,0) from lines left join agents on uid=line_uid where id=?", []any{l.ID}, &uid, &rev, &runtime, &last, &applied, &failed, &code, &issues, &bound, &binding, &agentVersion, &panel, &udpCapable)
+		retiring := !bound && t.scan("select binding_id,applied_rev from retired_bindings where line_uid=? and confirmed_at is null", []any{uid}, &binding, &applied)
 		agent := "未安装"
 		if last != nil {
 			agent = "离线"
-			if now()-*last <= 15000 {
+			if agentOnline(last, now()) {
 				agent = "在线"
 			}
 		}
@@ -175,7 +174,7 @@ func (t tx) network() M {
 		case delivery == "applying":
 			sync = "applying"
 		}
-		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "agentBound": bound, "udpCapable": udpCapable, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
+		states = append(states, M{"lineId": l.ID, "desiredRev": rev, "appliedRev": applied, "failedRev": failed, "errorCode": code, "runtime": runtime, "sync": sync, "operationId": op, "lastSeen": last, "issues": json.RawMessage(issues), "retirementPending": retiring, "retirementBindingId": binding, "agentBound": bound, "udpCapable": udpCapable, "panelEnrolled": panel, "fixedSync": panel && fixedSync(agentVersion), "appliedListeners": listeners})
 	}
 	return M{"revision": t.revision(), "lines": lines, "exits": exits, "rules": b.Rules, "lineStates": states, "gridOrder": M{"lines": t.gridOrder("lines", false), "exits": t.gridOrder("exits", false), "rules": t.gridOrder("rules", false)}}
 }
